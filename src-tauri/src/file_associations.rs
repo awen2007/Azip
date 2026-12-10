@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
 pub const AZIP_BUNDLE_ID: &str = "app.azip.desktop";
-pub const SUPPORTED_EXTENSIONS: [&str; 17] = [
+pub const SUPPORTED_EXTENSIONS: [&str; 18] = [
     "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
-    "jar", "ipa", "apk", "cbz",
+    "jar", "ipa", "apk", "cbz", "001",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,7 +116,8 @@ mod macos {
 
     fn set_default_handler(uti: &str, bundle_id: &str) -> Result<(), String> {
         let uti_value = CString::new(uti).map_err(|_| "文件类型包含无效字符".to_string())?;
-        let bundle_value = CString::new(bundle_id).map_err(|_| "应用标识包含无效字符".to_string())?;
+        let bundle_value =
+            CString::new(bundle_id).map_err(|_| "应用标识包含无效字符".to_string())?;
         let mut error_output = vec![0_i8; 512];
         let status = unsafe {
             AZipSetDefaultHandler(
@@ -225,8 +226,8 @@ mod macos {
         let mut name_cache = HashMap::new();
         let mut items = Vec::with_capacity(SUPPORTED_EXTENSIONS.len());
         for extension in SUPPORTED_EXTENSIONS {
-            let uti = uti_for(extension)
-                .ok_or_else(|| format!("无法识别 .{extension} 的文件类型"))?;
+            let uti =
+                uti_for(extension).ok_or_else(|| format!("无法识别 .{extension} 的文件类型"))?;
             let handler = default_handler(&uti);
             let associated = handler.as_deref() == Some(AZIP_BUNDLE_ID);
             let default_app_name = handler
@@ -392,9 +393,13 @@ mod tests {
             "zip".to_string(),
             "7z".to_string(),
             "zip".to_string(),
+            "001".to_string(),
         ])
         .expect("valid selection");
-        assert_eq!(selected.into_iter().collect::<Vec<_>>(), ["7z", "zip"]);
+        assert_eq!(
+            selected.into_iter().collect::<Vec<_>>(),
+            ["001", "7z", "zip"]
+        );
         for invalid in [".zip", "ZIP", "exe", "../zip", ""] {
             assert!(validate_extensions(vec![invalid.to_string()]).is_err());
         }

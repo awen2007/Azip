@@ -17,6 +17,8 @@ export interface ArchiveInfo {
   totalSize: number;
   compressedSize: number;
   usedPassword: boolean;
+  isSplit: boolean;
+  volumeCount: number;
 }
 
 export type ConflictPolicy = "overwrite" | "skip" | "rename";

@@ -111,7 +111,11 @@ impl Progress {
 
     fn emit(&mut self, stage: &str) {
         let percent = if self.total_bytes == 0 {
-            if self.total_files == 0 { 100.0 } else { self.completed_files as f64 * 100.0 / self.total_files as f64 }
+            if self.total_files == 0 {
+                100.0
+            } else {
+                self.completed_files as f64 * 100.0 / self.total_files as f64
+            }
         } else {
             (self.processed_bytes as f64 * 100.0 / self.total_bytes as f64).min(100.0)
         };
@@ -142,7 +146,11 @@ impl Read for ProgressReader<'_> {
     }
 }
 
-fn collect_source(path: &Path, archive_name: String, entries: &mut Vec<SourceEntry>) -> Result<(), CompressError> {
+fn collect_source(
+    path: &Path,
+    archive_name: String,
+    entries: &mut Vec<SourceEntry>,
+) -> Result<(), CompressError> {
     let metadata = fs::symlink_metadata(path).map_err(|error| {
         CompressError::Message(format!("无法读取“{}”：{error}", path.to_string_lossy()))
     })?;
@@ -178,19 +186,33 @@ fn collect_entries(paths: &[PathBuf]) -> Result<Vec<SourceEntry>, CompressError>
     let mut entries = Vec::new();
     for path in paths {
         if !path.is_absolute() {
-            return Err(CompressError::Message(format!("请使用完整文件路径：{}", path.to_string_lossy())));
+            return Err(CompressError::Message(format!(
+                "请使用完整文件路径：{}",
+                path.to_string_lossy()
+            )));
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         if name.is_empty() {
-            return Err(CompressError::Message(format!("无法压缩该位置：{}", path.to_string_lossy())));
+            return Err(CompressError::Message(format!(
+                "无法压缩该位置：{}",
+                path.to_string_lossy()
+            )));
         }
         if !names.insert(name.clone()) {
-            return Err(CompressError::Message(format!("所选内容包含同名项目“{name}”，请分别压缩")));
+            return Err(CompressError::Message(format!(
+                "所选内容包含同名项目“{name}”，请分别压缩"
+            )));
         }
         collect_source(path, name, &mut entries)?;
     }
     if entries.is_empty() {
-        return Err(CompressError::Message("所选位置没有可压缩的普通文件或文件夹".into()));
+        return Err(CompressError::Message(
+            "所选位置没有可压缩的普通文件或文件夹".into(),
+        ));
     }
     Ok(entries)
 }
@@ -202,11 +224,19 @@ fn numbered_output(path: &Path, index: usize) -> PathBuf {
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let file_name = path.file_name().unwrap_or_default().to_string_lossy();
     let (stem, extension) = if file_name.to_lowercase().ends_with(".tar.gz") {
-        (file_name[..file_name.len() - 7].to_string(), file_name[file_name.len() - 7..].to_string())
+        (
+            file_name[..file_name.len() - 7].to_string(),
+            file_name[file_name.len() - 7..].to_string(),
+        )
     } else {
         (
-            path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-            path.extension().map(|value| format!(".{}", value.to_string_lossy())).unwrap_or_default(),
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            path.extension()
+                .map(|value| format!(".{}", value.to_string_lossy()))
+                .unwrap_or_default(),
         )
     };
     parent.join(format!("{stem} ({index}){extension}"))
@@ -224,7 +254,10 @@ fn available_output(path: PathBuf) -> PathBuf {
 
 fn volume_path(destination: &Path, index: usize) -> PathBuf {
     let parent = destination.parent().unwrap_or_else(|| Path::new(""));
-    let file_name = destination.file_name().unwrap_or_default().to_string_lossy();
+    let file_name = destination
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
     parent.join(format!("{file_name}.{index:03}"))
 }
 
@@ -250,13 +283,18 @@ fn compress_zip(
     let mut writer = ZipWriter::new(File::create(temporary)?);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let options = match password {
-        Some(value) if !value.is_empty() => options.with_aes_encryption(zip::AesMode::Aes256, value),
+        Some(value) if !value.is_empty() => {
+            options.with_aes_encryption(zip::AesMode::Aes256, value)
+        }
         _ => options,
     };
     for entry in entries {
         progress.start(&entry.archive_name);
         if entry.is_dir {
-            writer.add_directory(format!("{}/", entry.archive_name.trim_end_matches('/')), options)?;
+            writer.add_directory(
+                format!("{}/", entry.archive_name.trim_end_matches('/')),
+                options,
+            )?;
             continue;
         }
         writer.start_file(&entry.archive_name, options)?;
@@ -291,7 +329,8 @@ fn compress_seven_z(
     }
     for entry in entries {
         progress.start(&entry.archive_name);
-        let archive_entry = sevenz_rust2::ArchiveEntry::from_path(&entry.source, entry.archive_name.clone());
+        let archive_entry =
+            sevenz_rust2::ArchiveEntry::from_path(&entry.source, entry.archive_name.clone());
         if entry.is_dir {
             writer.push_archive_entry::<&[u8]>(archive_entry, None)?;
         } else {
@@ -324,7 +363,10 @@ fn compress_tar_gz(
         header.set_metadata(&fs::metadata(&entry.source)?);
         header.set_size(entry.size);
         header.set_cksum();
-        let mut reader = ProgressReader { input: File::open(&entry.source)?, progress };
+        let mut reader = ProgressReader {
+            input: File::open(&entry.source)?,
+            progress,
+        };
         writer.append_data(&mut header, &entry.archive_name, &mut reader)?;
         drop(reader);
         progress.finish_file(entry.size, true);
@@ -346,8 +388,13 @@ fn split_archive(
     let volume_count = usize::try_from(compressed_bytes.div_ceil(volume_size))
         .map_err(|_| CompressError::Message("分卷数量过多，请增大每卷大小".into()))?;
     let destination = available_volume_output(requested_destination.to_path_buf(), volume_count);
-    let parent = destination.parent().ok_or_else(|| CompressError::Message("请选择有效的压缩包保存位置".into()))?;
-    let file_name = destination.file_name().unwrap_or_default().to_string_lossy();
+    let parent = destination
+        .parent()
+        .ok_or_else(|| CompressError::Message("请选择有效的压缩包保存位置".into()))?;
+    let file_name = destination
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
     let mut temporary_volumes = Vec::with_capacity(volume_count);
     let mut final_volumes = Vec::with_capacity(volume_count);
 
@@ -405,25 +452,44 @@ pub fn compress_paths(
             return Err(CompressError::Message("TAR.GZ 格式不支持分卷压缩".into()));
         }
         if !(MIN_VOLUME_SIZE..=MAX_VOLUME_SIZE).contains(&size) {
-            return Err(CompressError::Message("每卷大小需在 64 KiB 到 1 TiB 之间".into()));
+            return Err(CompressError::Message(
+                "每卷大小需在 64 KiB 到 1 TiB 之间".into(),
+            ));
         }
     }
 
     let entries = collect_entries(&paths)?;
     let is_split = volume_size.is_some();
-    let destination = if is_split { destination } else { available_output(destination) };
-    let parent = destination.parent().ok_or_else(|| CompressError::Message("请选择有效的压缩包保存位置".into()))?;
+    let destination = if is_split {
+        destination
+    } else {
+        available_output(destination)
+    };
+    let parent = destination
+        .parent()
+        .ok_or_else(|| CompressError::Message("请选择有效的压缩包保存位置".into()))?;
     fs::create_dir_all(parent)?;
-    let file_name = destination.file_name().unwrap_or_default().to_string_lossy();
+    let file_name = destination
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
     let temporary = parent.join(format!(".{file_name}.azip-{}-part", std::process::id()));
-    let total_bytes = entries.iter().filter(|entry| !entry.is_dir).map(|entry| entry.size).sum();
+    let total_bytes = entries
+        .iter()
+        .filter(|entry| !entry.is_dir)
+        .map(|entry| entry.size)
+        .sum();
     let total_files = entries.iter().filter(|entry| !entry.is_dir).count();
     let mut progress = Progress::new(channel, total_bytes, total_files);
     let operation = (|| -> Result<(PathBuf, usize, u64), CompressError> {
         match format {
             CompressionFormat::Zip => compress_zip(&entries, &temporary, password, &mut progress)?,
-            CompressionFormat::SevenZ => compress_seven_z(&entries, &temporary, password, &mut progress)?,
-            CompressionFormat::TarGz => compress_tar_gz(&entries, &temporary, password, &mut progress)?,
+            CompressionFormat::SevenZ => {
+                compress_seven_z(&entries, &temporary, password, &mut progress)?
+            }
+            CompressionFormat::TarGz => {
+                compress_tar_gz(&entries, &temporary, password, &mut progress)?
+            }
         }
         if let Some(size) = volume_size {
             split_archive(&temporary, &destination, size, &mut progress)
@@ -451,7 +517,9 @@ pub fn compress_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archive::{extract_archive, open_archive, ConflictPolicy, DirectoryPolicy};
+    use crate::archive::{
+        extract_archive, open_archive, preview_archive_entry, ConflictPolicy, DirectoryPolicy,
+    };
     use std::{
         sync::{atomic::AtomicBool, Arc},
         time::{SystemTime, UNIX_EPOCH},
@@ -461,8 +529,14 @@ mod tests {
 
     impl TestDir {
         fn new(name: &str) -> Self {
-            let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-            let path = std::env::temp_dir().join(format!("azip-compress-{name}-{}-{unique}", std::process::id()));
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "azip-compress-{name}-{}-{unique}",
+                std::process::id()
+            ));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -495,24 +569,25 @@ mod tests {
         fs::create_dir_all(source.join("nested")).unwrap();
         fs::write(source.join("hello.txt"), "hello AZip").unwrap();
         let mut state = 0x9e37_79b9_u32;
-        let data: Vec<u8> = (0..300_000).map(|_| {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            (state & 0xff) as u8
-        }).collect();
+        let data: Vec<u8> = (0..300_000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state & 0xff) as u8
+            })
+            .collect();
         fs::write(source.join("nested/data.bin"), &data).unwrap();
         (source, data)
     }
 
-    fn combine_volumes(summary: &CompressSummary, output: PathBuf) -> PathBuf {
+    fn validate_volumes(summary: &CompressSummary) -> PathBuf {
         assert!(summary.is_split);
         assert!(summary.volume_count >= 2);
         let first = PathBuf::from(&summary.path);
         let first_name = first.file_name().unwrap().to_string_lossy();
         let archive_name = first_name.strip_suffix(".001").unwrap();
         let base = first.with_file_name(archive_name);
-        let mut combined = File::create(&output).unwrap();
         let mut total_bytes = 0;
         for index in 1..=summary.volume_count {
             let path = volume_path(&base, index);
@@ -521,20 +596,31 @@ mod tests {
             if index < summary.volume_count {
                 assert_eq!(length, MIN_VOLUME_SIZE);
             }
-            total_bytes += io::copy(&mut File::open(path).unwrap(), &mut combined).unwrap();
+            total_bytes += length;
         }
         assert_eq!(total_bytes, summary.compressed_bytes);
         assert!(!base.exists());
-        output
+        first
     }
 
-    fn verify_split_round_trip(joined: PathBuf, password: Option<&str>, expected: &[u8]) {
-        let info = open_archive(joined.clone(), password).unwrap();
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/hello.txt"));
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/nested/data.bin"));
-        let extracted = joined.with_extension("extracted");
+    fn verify_split_round_trip(summary: &CompressSummary, password: Option<&str>, expected: &[u8]) {
+        let first = validate_volumes(summary);
+        let info = open_archive(first.clone(), password).unwrap();
+        assert_eq!(info.path, summary.path);
+        assert!(info.is_split);
+        assert_eq!(info.volume_count, summary.volume_count);
+        assert_eq!(info.compressed_size, summary.compressed_bytes);
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/hello.txt"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/nested/data.bin"));
+        let extracted = PathBuf::from(format!("{}.extracted", summary.path));
         extract_archive(
-            joined,
+            first.clone(),
             extracted.clone(),
             false,
             None,
@@ -543,9 +629,51 @@ mod tests {
             DirectoryPolicy::Overwrite,
             Arc::new(AtomicBool::new(false)),
             Channel::new(|_| Ok(())),
-        ).unwrap();
-        assert_eq!(fs::read_to_string(extracted.join("文档/hello.txt")).unwrap(), "hello AZip");
-        assert_eq!(fs::read(extracted.join("文档/nested/data.bin")).unwrap(), expected);
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(extracted.join("文档/hello.txt")).unwrap(),
+            "hello AZip"
+        );
+        assert_eq!(
+            fs::read(extracted.join("文档/nested/data.bin")).unwrap(),
+            expected
+        );
+
+        let selected = info
+            .entries
+            .iter()
+            .find(|entry| entry.path == "文档/nested/data.bin")
+            .unwrap();
+        let selected_output = PathBuf::from(format!("{}.selected", summary.path));
+        let selected_summary = extract_archive(
+            first.clone(),
+            selected_output.clone(),
+            false,
+            Some(vec![selected.id.clone()]),
+            password,
+            ConflictPolicy::Overwrite,
+            DirectoryPolicy::Overwrite,
+            Arc::new(AtomicBool::new(false)),
+            Channel::new(|_| Ok(())),
+        )
+        .unwrap();
+        assert_eq!(
+            selected_summary.extracted_files, 1,
+            "选中条目：{selected:?}；全部分卷条目：{:#?}",
+            info.entries
+        );
+        assert_eq!(
+            fs::read(selected_output.join("文档/nested/data.bin")).unwrap(),
+            expected
+        );
+        assert!(!selected_output.join("文档/hello.txt").exists());
+
+        let (preview, preview_directory) =
+            preview_archive_entry(first, &selected.id, password).unwrap();
+        assert_eq!(fs::read(preview).unwrap(), expected);
+        assert!(!preview_directory.join("文档/hello.txt").exists());
+        fs::remove_dir_all(preview_directory).unwrap();
     }
 
     #[test]
@@ -553,11 +681,25 @@ mod tests {
         let root = TestDir::new("zip");
         let source = create_source(&root);
         let output = root.join("output.zip");
-        let summary = compress_paths(vec![source], output.clone(), CompressionFormat::Zip, None, None, channel()).unwrap();
+        let summary = compress_paths(
+            vec![source],
+            output.clone(),
+            CompressionFormat::Zip,
+            None,
+            None,
+            channel(),
+        )
+        .unwrap();
         assert_eq!(summary.compressed_files, 2);
         let info = open_archive(output, None).unwrap();
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/hello.txt"));
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/nested/data.bin"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/hello.txt"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/nested/data.bin"));
     }
 
     #[test]
@@ -565,9 +707,21 @@ mod tests {
         let root = TestDir::new("zip-password");
         let source = create_source(&root);
         let output = root.join("encrypted.zip");
-        compress_paths(vec![source], output.clone(), CompressionFormat::Zip, Some("secret"), None, channel()).unwrap();
+        compress_paths(
+            vec![source],
+            output.clone(),
+            CompressionFormat::Zip,
+            Some("secret"),
+            None,
+            channel(),
+        )
+        .unwrap();
         let info = open_archive(output, Some("secret")).unwrap();
-        assert!(info.entries.iter().filter(|entry| !entry.is_dir).all(|entry| entry.encrypted));
+        assert!(info
+            .entries
+            .iter()
+            .filter(|entry| !entry.is_dir)
+            .all(|entry| entry.encrypted));
     }
 
     #[test]
@@ -575,11 +729,25 @@ mod tests {
         let root = TestDir::new("seven-z");
         let source = create_source(&root);
         let output = root.join("output.7z");
-        let summary = compress_paths(vec![source], output.clone(), CompressionFormat::SevenZ, None, None, channel()).unwrap();
+        let summary = compress_paths(
+            vec![source],
+            output.clone(),
+            CompressionFormat::SevenZ,
+            None,
+            None,
+            channel(),
+        )
+        .unwrap();
         assert_eq!(summary.compressed_files, 2);
         let info = open_archive(output, None).unwrap();
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/hello.txt"));
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/nested/data.bin"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/hello.txt"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/nested/data.bin"));
     }
 
     #[test]
@@ -587,11 +755,25 @@ mod tests {
         let root = TestDir::new("tar-gz");
         let source = create_source(&root);
         let output = root.join("output.tar.gz");
-        let summary = compress_paths(vec![source], output.clone(), CompressionFormat::TarGz, None, None, channel()).unwrap();
+        let summary = compress_paths(
+            vec![source],
+            output.clone(),
+            CompressionFormat::TarGz,
+            None,
+            None,
+            channel(),
+        )
+        .unwrap();
         assert_eq!(summary.compressed_files, 2);
         let info = open_archive(output.clone(), None).unwrap();
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/hello.txt"));
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/nested/data.bin"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/hello.txt"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/nested/data.bin"));
 
         let extracted = root.join("extracted");
         extract_archive(
@@ -604,9 +786,16 @@ mod tests {
             DirectoryPolicy::Overwrite,
             Arc::new(AtomicBool::new(false)),
             Channel::new(|_| Ok(())),
-        ).unwrap();
-        assert_eq!(fs::read_to_string(extracted.join("文档/hello.txt")).unwrap(), "hello AZip");
-        assert_eq!(fs::read(extracted.join("文档/nested/data.bin")).unwrap(), [1_u8, 2, 3, 4]);
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(extracted.join("文档/hello.txt")).unwrap(),
+            "hello AZip"
+        );
+        assert_eq!(
+            fs::read(extracted.join("文档/nested/data.bin")).unwrap(),
+            [1_u8, 2, 3, 4]
+        );
     }
 
     #[test]
@@ -614,9 +803,20 @@ mod tests {
         let root = TestDir::new("seven-z-password");
         let source = create_source(&root);
         let output = root.join("encrypted.7z");
-        compress_paths(vec![source], output.clone(), CompressionFormat::SevenZ, Some("secret"), None, channel()).unwrap();
+        compress_paths(
+            vec![source],
+            output.clone(),
+            CompressionFormat::SevenZ,
+            Some("secret"),
+            None,
+            channel(),
+        )
+        .unwrap();
         let info = open_archive(output, Some("secret")).unwrap();
-        assert!(info.entries.iter().any(|entry| entry.path == "文档/hello.txt"));
+        assert!(info
+            .entries
+            .iter()
+            .any(|entry| entry.path == "文档/hello.txt"));
     }
 
     #[test]
@@ -625,7 +825,15 @@ mod tests {
         let source = create_source(&root);
         let output = root.join("output.zip");
         fs::write(&output, "keep me").unwrap();
-        let summary = compress_paths(vec![source], output.clone(), CompressionFormat::Zip, None, None, channel()).unwrap();
+        let summary = compress_paths(
+            vec![source],
+            output.clone(),
+            CompressionFormat::Zip,
+            None,
+            None,
+            channel(),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(output).unwrap(), "keep me");
         assert_eq!(summary.path, root.join("output (2).zip").to_string_lossy());
     }
@@ -636,9 +844,20 @@ mod tests {
         let source = create_source(&root);
         let output = root.join("output.tar.gz");
         fs::write(&output, "keep me").unwrap();
-        let summary = compress_paths(vec![source], output.clone(), CompressionFormat::TarGz, None, None, channel()).unwrap();
+        let summary = compress_paths(
+            vec![source],
+            output.clone(),
+            CompressionFormat::TarGz,
+            None,
+            None,
+            channel(),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(output).unwrap(), "keep me");
-        assert_eq!(summary.path, root.join("output (2).tar.gz").to_string_lossy());
+        assert_eq!(
+            summary.path,
+            root.join("output (2).tar.gz").to_string_lossy()
+        );
         assert!(!summary.is_split);
         assert_eq!(summary.volume_count, 1);
     }
@@ -649,11 +868,16 @@ mod tests {
         let (source, expected) = create_large_source(&root);
         let output = root.join("output.zip");
         let summary = compress_paths(
-            vec![source], output, CompressionFormat::Zip, Some("secret"), Some(MIN_VOLUME_SIZE), channel(),
-        ).unwrap();
+            vec![source],
+            output,
+            CompressionFormat::Zip,
+            Some("secret"),
+            Some(MIN_VOLUME_SIZE),
+            channel(),
+        )
+        .unwrap();
         assert_eq!(summary.path, root.join("output.zip.001").to_string_lossy());
-        let joined = combine_volumes(&summary, root.join("joined.zip"));
-        verify_split_round_trip(joined, Some("secret"), &expected);
+        verify_split_round_trip(&summary, Some("secret"), &expected);
     }
 
     #[test]
@@ -662,11 +886,16 @@ mod tests {
         let (source, expected) = create_large_source(&root);
         let output = root.join("output.7z");
         let summary = compress_paths(
-            vec![source], output, CompressionFormat::SevenZ, Some("secret"), Some(MIN_VOLUME_SIZE), channel(),
-        ).unwrap();
+            vec![source],
+            output,
+            CompressionFormat::SevenZ,
+            Some("secret"),
+            Some(MIN_VOLUME_SIZE),
+            channel(),
+        )
+        .unwrap();
         assert_eq!(summary.path, root.join("output.7z.001").to_string_lossy());
-        let joined = combine_volumes(&summary, root.join("joined.7z"));
-        verify_split_round_trip(joined, Some("secret"), &expected);
+        verify_split_round_trip(&summary, Some("secret"), &expected);
     }
 
     #[test]
@@ -677,11 +906,26 @@ mod tests {
         fs::write(root.join("output.zip.001"), "keep first").unwrap();
         fs::write(root.join("output (2).zip.003"), "keep third").unwrap();
         let summary = compress_paths(
-            vec![source], output, CompressionFormat::Zip, None, Some(MIN_VOLUME_SIZE), channel(),
-        ).unwrap();
-        assert_eq!(summary.path, root.join("output (3).zip.001").to_string_lossy());
-        assert_eq!(fs::read_to_string(root.join("output.zip.001")).unwrap(), "keep first");
-        assert_eq!(fs::read_to_string(root.join("output (2).zip.003")).unwrap(), "keep third");
+            vec![source],
+            output,
+            CompressionFormat::Zip,
+            None,
+            Some(MIN_VOLUME_SIZE),
+            channel(),
+        )
+        .unwrap();
+        assert_eq!(
+            summary.path,
+            root.join("output (3).zip.001").to_string_lossy()
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("output.zip.001")).unwrap(),
+            "keep first"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("output (2).zip.003")).unwrap(),
+            "keep third"
+        );
     }
 
     #[test]
@@ -689,13 +933,24 @@ mod tests {
         let root = TestDir::new("split-invalid");
         let source = create_source(&root);
         let tar = compress_paths(
-            vec![source.clone()], root.join("output.tar.gz"), CompressionFormat::TarGz, None,
-            Some(MIN_VOLUME_SIZE), channel(),
-        ).unwrap_err();
+            vec![source.clone()],
+            root.join("output.tar.gz"),
+            CompressionFormat::TarGz,
+            None,
+            Some(MIN_VOLUME_SIZE),
+            channel(),
+        )
+        .unwrap_err();
         assert!(tar.to_string().contains("不支持分卷"));
         let small = compress_paths(
-            vec![source], root.join("output.zip"), CompressionFormat::Zip, None, Some(1024), channel(),
-        ).unwrap_err();
+            vec![source],
+            root.join("output.zip"),
+            CompressionFormat::Zip,
+            None,
+            Some(1024),
+            channel(),
+        )
+        .unwrap_err();
         assert!(small.to_string().contains("64 KiB"));
         assert!(!root.join("output.zip.001").exists());
     }
@@ -708,12 +963,21 @@ mod tests {
             return;
         }
         let root = TestDir::new("split-7zz");
-        for (format, extension) in [(CompressionFormat::Zip, "zip"), (CompressionFormat::SevenZ, "7z")] {
+        for (format, extension) in [
+            (CompressionFormat::Zip, "zip"),
+            (CompressionFormat::SevenZ, "7z"),
+        ] {
             let (source, _) = create_large_source(&root);
             let output = root.join(format!("official.{extension}"));
             let summary = compress_paths(
-                vec![source], output, format, Some("secret"), Some(MIN_VOLUME_SIZE), channel(),
-            ).unwrap();
+                vec![source],
+                output,
+                format,
+                Some("secret"),
+                Some(MIN_VOLUME_SIZE),
+                channel(),
+            )
+            .unwrap();
             let output = std::process::Command::new(&tool)
                 .arg("t")
                 .arg("-psecret")

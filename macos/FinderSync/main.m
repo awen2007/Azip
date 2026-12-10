@@ -76,8 +76,12 @@ static os_log_t AZipExtensionLog(void) {
         ]];
     });
 
+    NSString *selectedName = selected.firstObject.lastPathComponent.lowercaseString;
+    BOOL isSplitFirstVolume = [selectedName hasSuffix:@".zip.001"] ||
+        [selectedName hasSuffix:@".7z.001"];
     if (selected.count == 1 &&
-        [archiveExtensions containsObject:selected.firstObject.pathExtension.lowercaseString]) {
+        ([archiveExtensions containsObject:selected.firstObject.pathExtension.lowercaseString] ||
+         isSplitFirstVolume)) {
         NSMenuItem *extract = [[NSMenuItem alloc]
             initWithTitle:@"用 AZip 智能解压"
             action:@selector(quickExtract:)

@@ -262,7 +262,7 @@ export default function SettingsDialog({ onClose }: Props) {
                           disabled={associationBusy !== null}
                           onChange={() => toggleAssociation(item.extension)}
                         />
-                        <strong>.{item.extension}</strong>
+                        <strong>{item.extension === "001" ? ".001（ZIP/7Z 分卷）" : `.${item.extension}`}</strong>
                         <span>{item.defaultAppName || item.defaultHandler || "系统未设置"}</span>
                       </label>
                     ))}
@@ -279,7 +279,7 @@ export default function SettingsDialog({ onClose }: Props) {
                   </button>
                 </div>
                 {associationNotice && <div className="association-notice" role="status">{associationNotice}</div>}
-                <p className="settings-hint">每个格式下方显示当前默认应用。若某格式从未记录过其他默认应用，取消关联后可能仍显示 AZip。</p>
+                <p className="settings-hint">每个格式下方显示当前默认应用。.001 关联仅用于 ZIP/7Z 第一卷，其他 .001 文件会提示无法识别。若某格式从未记录过其他默认应用，取消关联后可能仍显示 AZip。</p>
               </>
             )}
           </section>

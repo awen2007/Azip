@@ -254,7 +254,7 @@ export default function App() {
       title: "打开压缩包",
       filters: [{
         name: "压缩包",
-        extensions: ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "jar", "ipa", "apk", "cbz"],
+        extensions: ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "jar", "ipa", "apk", "cbz", "001"],
       }],
     });
     if (typeof path === "string") await loadArchive(path);
@@ -475,7 +475,7 @@ export default function App() {
             <div className="window-title">
               <FileArchive size={15} />
               <span>{archive.name}</span>
-              <span className="format-pill">{archive.format}</span>
+              <span className="format-pill">{archive.format}{archive.isSplit ? ` · ${archive.volumeCount} 卷` : ""}</span>
             </div>
             <div className="toolbar-actions">
               <button className="icon-button" onClick={() => setSettingsVisible(true)} aria-label="打开设置" title="设置"><Settings size={17} /></button>
