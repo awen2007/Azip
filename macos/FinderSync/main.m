@@ -71,7 +71,7 @@ static os_log_t AZipExtensionLog(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         archiveExtensions = [NSSet setWithArray:@[
-            @"zip", @"7z", @"tar", @"gz", @"tgz", @"bz2", @"tbz", @"tbz2",
+            @"zip", @"7z", @"rar", @"tar", @"gz", @"tgz", @"bz2", @"tbz", @"tbz2",
             @"xz", @"txz", @"zst", @"tzst", @"jar", @"ipa", @"apk", @"cbz"
         ]];
     });

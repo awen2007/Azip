@@ -4,8 +4,8 @@ AZip 是一款简洁、注重安全的跨平台压缩与解压工具。当前优
 
 ## 主要功能
 
-- **浏览压缩包**：无需完整解压即可查看 ZIP、7Z、TAR、GZ、TGZ、BZ2、TBZ、TBZ2、XZ、TXZ、ZST、TZST，以及 JAR、IPA、APK、CBZ 等格式的内容。
-- **解压文件**：支持完整解压、按需选择部分文件、实时进度和取消任务。
+- **浏览压缩包**：无需完整解压即可查看 ZIP、7Z、RAR4、RAR5、TAR、GZ、TGZ、BZ2、TBZ、TBZ2、XZ、TXZ、ZST、TZST，以及 JAR、IPA、APK、CBZ 等格式的内容。
+- **解压文件**：支持完整解压、按需选择部分文件、实时进度和取消任务；RAR 同样支持加密文件及加密文件列表。
 - **压缩文件**：支持 ZIP、7Z 和 TAR.GZ，支持为 ZIP、7Z 设置密码。
 - **加密压缩包**：检测需要密码的压缩包，仅在必要时显示密码输入界面。
 - **智能解压**：当压缩包第一层包含多个文件或目录时，自动创建以压缩包名称命名的目录；第一层已是单独目录时不重复套目录。
@@ -18,7 +18,7 @@ AZip 是一款简洁、注重安全的跨平台压缩与解压工具。当前优
 
 ## 下载与安装
 
-当前版本：**0.2.9**
+当前版本：**0.2.10**
 
 1. 从 [GitHub Releases](https://github.com/awen2007/Azip/releases/latest) 下载最新的 `AZip-<版本>-arm64.dmg`。
 2. 打开 DMG，将 `AZip.app` 拖入“应用程序”目录。
@@ -76,7 +76,7 @@ macOS 可能要求逐个确认默认应用更改。取消系统确认不会被�
 
 - macOS 11 或更高版本
 - Node.js 20 或更高版本
-- Rust 1.85 或更高版本
+- Rust 1.97.1 或更高版本
 - Xcode Command Line Tools
 
 ### 安装依赖
@@ -149,7 +149,13 @@ macOS 可能弹出默认应用确认窗口。需要允许更改；如果取消�
 
 ### 是否支持 RAR？
 
-当前版本未提供 RAR 支持。后续格式与平台计划以 GitHub Releases 和项目更新为准。
+支持浏览和解压 RAR4、RAR5，包括需要密码的文件及加密文件列表。RAR 为只读格式，不提供创建 RAR 压缩包的功能；新建压缩包请使用 ZIP、7Z 或 TAR.GZ。
+
+## 第三方许可
+
+RAR 解码使用 `unrar-rs`。其 Apache License 2.0 文本及 UnRAR 附加条款完整保存在 `src-tauri/licenses/unrar-rs.txt`，并随安装包附带于 `AZip.app/Contents/Resources/licenses/unrar-rs.txt`。
+
+> UnRAR source code may be used in any software to handle RAR archives without limitations free of charge, but cannot be used to develop RAR (WinRAR) compatible archiver and to re-create RAR compression algorithm, which is proprietary. Distribution of modified UnRAR source code in separate form or as a part of other software is permitted, provided that full text of this paragraph, starting from “UnRAR source code” words, is included in license, or in documentation if license is not available, and in source code comments of resulting package.
 
 ## 反馈
 

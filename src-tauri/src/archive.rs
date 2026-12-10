@@ -10,7 +10,18 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::ipc::Channel;
+use unrar_rs::{RarArchive, RarError};
 use zip::ZipArchive;
+
+// UnRAR source code may be used in any software to handle
+// RAR archives without limitations free of charge, but cannot be
+// used to develop RAR (WinRAR) compatible archiver and to
+// re-create RAR compression algorithm, which is proprietary.
+// Distribution of modified UnRAR source code in separate form
+// or as a part of other software is permitted, provided that
+// full text of this paragraph, starting from "UnRAR source code"
+// words, is included in license, or in documentation if license
+// is not available, and in source code comments of resulting package.
 
 const COPY_BUFFER_SIZE: usize = 128 * 1024;
 const SEVEN_Z_MEMORY_LIMIT_KB: usize = 1024 * 1024;
@@ -103,6 +114,7 @@ pub enum ArchiveError {
 enum Format {
     Zip,
     SevenZ,
+    Rar,
     Tar,
     TarGz,
     TarBz2,
@@ -119,6 +131,7 @@ impl Format {
         match self {
             Self::Zip => "ZIP",
             Self::SevenZ => "7Z",
+            Self::Rar => "RAR",
             Self::Tar => "TAR",
             Self::TarGz => "TAR.GZ",
             Self::TarBz2 => "TAR.BZ2",
@@ -149,6 +162,11 @@ fn detect_format(path: &Path) -> Result<Format, ArchiveError> {
 
     if bytes.starts_with(&[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) {
         return Ok(Format::SevenZ);
+    }
+    if bytes.starts_with(&[0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00])
+        || bytes.starts_with(&[0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00])
+    {
+        return Ok(Format::Rar);
     }
     if bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04])
         || bytes.starts_with(&[0x50, 0x4b, 0x05, 0x06])
@@ -183,6 +201,7 @@ pub fn open_archive(path: PathBuf, password: Option<&str>) -> Result<ArchiveInfo
     let mut entries = match format {
         Format::Zip => list_zip(&path)?,
         Format::SevenZ => list_seven_z(&path, password)?,
+        Format::Rar => list_rar(&path, password)?,
         value if value.is_tar() => list_tar(&path, value)?,
         value if value.is_single() => vec![single_entry(&path)],
         _ => unreachable!(),
@@ -264,6 +283,53 @@ fn list_seven_z(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>
             modified,
             is_dir: entry.is_directory,
             encrypted: has_encryption || password.is_some(),
+        }
+    }).collect())
+}
+
+fn rar_reader(path: &Path, password: Option<&str>) -> Result<RarArchive, ArchiveError> {
+    let file = File::open(path)?;
+    match password {
+        Some(password) => RarArchive::open_with_password(file, password),
+        None => RarArchive::open(file),
+    }
+    .map_err(|error| map_rar_error(error, false, password.is_some()))
+}
+
+fn map_rar_error(error: RarError, encrypted_member: bool, password_supplied: bool) -> ArchiveError {
+    let detail = error.to_string();
+    match error {
+        RarError::Io(error) => ArchiveError::Io(error),
+        RarError::EncryptedArchive | RarError::EncryptedMember { .. } => ArchiveError::PasswordRequired,
+        RarError::InvalidPassword | RarError::WrongPassword { .. } => ArchiveError::InvalidPassword,
+        RarError::DataCrcMismatch { .. }
+        | RarError::Blake2Mismatch { .. }
+        | RarError::PackedDataCrcMismatch { .. }
+        | RarError::PackedDataBlake2Mismatch { .. }
+            if encrypted_member && password_supplied => ArchiveError::InvalidPassword,
+        RarError::UnsupportedCompression { .. }
+        | RarError::UnsupportedEncryption { .. }
+        | RarError::UnsupportedFilter { .. } => ArchiveError::Unsupported(detail),
+        _ => ArchiveError::Message(format!("无法读取 RAR 压缩包：{detail}")),
+    }
+}
+
+fn list_rar(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+    let archive = rar_reader(path, password)?;
+    let headers_encrypted = archive.metadata().is_encrypted;
+    Ok(archive.entries().enumerate().map(|(index, entry)| {
+        let path_name = entry.raw_name.replace('\\', "/");
+        ArchiveEntry {
+            id: index.to_string(),
+            name: entry_name(&path_name),
+            path: path_name,
+            size: entry.unpacked_size.unwrap_or(0),
+            compressed_size: entry.compressed_size,
+            modified: entry.mtime.and_then(|value| {
+                value.duration_since(UNIX_EPOCH).ok().map(|value| value.as_secs() as i64)
+            }),
+            is_dir: entry.is_directory,
+            encrypted: headers_encrypted || entry.is_encrypted,
         }
     }).collect())
 }
@@ -516,6 +582,7 @@ pub fn extract_archive(
     match format {
         Format::Zip => extract_zip(&path, &destination, &selected, password, conflict_policy, &cancelled, &mut reporter, &mut summary)?,
         Format::SevenZ => extract_seven_z(&path, &destination, &selected, password, conflict_policy, &cancelled, &mut reporter, &mut summary)?,
+        Format::Rar => extract_rar(&path, &destination, &selected, password, conflict_policy, &cancelled, &mut reporter, &mut summary)?,
         value if value.is_tar() => extract_tar(&path, value, &destination, &selected, conflict_policy, &cancelled, &mut reporter, &mut summary)?,
         value if value.is_single() => {
             check_cancelled(&cancelled)?;
@@ -692,6 +759,82 @@ fn extract_seven_z(
     })
 }
 
+struct RarProgressWriter<'a> {
+    output: &'a mut dyn Write,
+    cancelled: &'a AtomicBool,
+    reporter: &'a mut ProgressReporter,
+}
+
+impl Write for RarProgressWriter<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "CANCELLED"));
+        }
+        let count = self.output.write(buffer)?;
+        self.reporter.advance(count);
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+fn extract_rar(
+    path: &Path,
+    destination: &Path,
+    selected: &Option<HashSet<String>>,
+    password: Option<&str>,
+    policy: ConflictPolicy,
+    cancelled: &AtomicBool,
+    reporter: &mut ProgressReporter,
+    summary: &mut ExtractSummary,
+) -> Result<(), ArchiveError> {
+    let mut archive = rar_reader(path, password)?;
+    let headers_encrypted = archive.metadata().is_encrypted;
+    let entries: Vec<_> = archive.entries().collect();
+    for (index, info) in entries.into_iter().enumerate() {
+        check_cancelled(cancelled)?;
+        let id = index.to_string();
+        if selected.as_ref().is_some_and(|ids| !ids.contains(&id)) {
+            continue;
+        }
+        let name = info.raw_name.replace('\\', "/");
+        if is_macos_metadata_path(&name) {
+            continue;
+        }
+        let relative = safe_relative(&name)?;
+        if info.is_directory {
+            create_secure_dir(destination, &relative)?;
+            continue;
+        }
+        let size = info.unpacked_size.unwrap_or(0);
+        if info.is_symlink || info.is_hardlink || info.is_file_copy {
+            summary.skipped_files += 1;
+            reporter.skip_file(size);
+            continue;
+        }
+        let encrypted = headers_encrypted || info.is_encrypted;
+        if encrypted && password.is_none() {
+            return Err(ArchiveError::PasswordRequired);
+        }
+        reporter.start_file(&name);
+        let input = archive.by_index(index).map_err(|error| map_rar_error(error, encrypted, password.is_some()))?;
+        write_output(destination, &relative, size, policy, cancelled, reporter, summary, move |writer, cancelled, reporter| {
+            let mut output = RarProgressWriter { output: writer, cancelled, reporter };
+            input.copy_to(&mut output).map_err(|error| {
+                if cancelled.load(Ordering::Relaxed) {
+                    ArchiveError::Cancelled
+                } else {
+                    map_rar_error(error, encrypted, password.is_some())
+                }
+            })?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 fn extract_tar(
     path: &Path,
     format: Format,
@@ -802,6 +945,34 @@ fn write_stream(
     reporter: &mut ProgressReporter,
     summary: &mut ExtractSummary,
 ) -> Result<(), ArchiveError> {
+    write_output(destination, relative, size, policy, cancelled, reporter, summary, |writer, cancelled, reporter| {
+        let mut buffer = vec![0_u8; COPY_BUFFER_SIZE];
+        loop {
+            check_cancelled(cancelled)?;
+            let count = input.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            writer.write_all(&buffer[..count])?;
+            reporter.advance(count);
+        }
+        Ok(())
+    })
+}
+
+fn write_output<F>(
+    destination: &Path,
+    relative: &Path,
+    size: u64,
+    policy: ConflictPolicy,
+    cancelled: &AtomicBool,
+    reporter: &mut ProgressReporter,
+    summary: &mut ExtractSummary,
+    write_operation: F,
+) -> Result<(), ArchiveError>
+where
+    F: FnOnce(&mut dyn Write, &AtomicBool, &mut ProgressReporter) -> Result<(), ArchiveError>,
+{
     ensure_safe_components(destination, relative)?;
     let original = destination.join(relative);
     if original.exists() && matches!(policy, ConflictPolicy::Skip) {
@@ -823,16 +994,7 @@ fn write_stream(
         let mut writer = File::create(&temporary).map_err(|error| {
             ArchiveError::Message(format!("无法写入目标文件“{}”：{error}", output.to_string_lossy()))
         })?;
-        let mut buffer = vec![0_u8; COPY_BUFFER_SIZE];
-        loop {
-            check_cancelled(cancelled)?;
-            let count = input.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            writer.write_all(&buffer[..count])?;
-            reporter.advance(count);
-        }
+        write_operation(&mut writer, cancelled, reporter)?;
         writer.flush()?;
         drop(writer);
         if output.exists() && matches!(policy, ConflictPolicy::Overwrite) {
@@ -863,7 +1025,7 @@ mod tests {
             Self(path)
         }
 
-        fn join(&self, path: &str) -> PathBuf {
+        fn join(&self, path: impl AsRef<Path>) -> PathBuf {
             self.0.join(path)
         }
     }
@@ -1156,5 +1318,138 @@ mod tests {
         assert_eq!(info.entries.len(), 1);
         assert_eq!(fs::read_to_string(output.join("folder/item.txt")).unwrap(), "tarball");
         assert!(!output.join("__MACOSX").exists());
+    }
+
+    // RAR3/RAR5 public fixtures: ssokolow/rar-test-files, CC0-1.0.
+    // See tests/fixtures/rar/LICENSE.cc0. Encrypted and metadata fixtures were
+    // generated from AZip-owned text inputs with the official RARLAB 7.23 tool.
+    fn rar_fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rar").join(name)
+    }
+
+    #[test]
+    fn reads_and_extracts_real_rar4_and_rar5() {
+        let root = TestDir::new("rar-basic");
+        for (fixture, output_name) in [("testfile.rar3.rar", "rar4"), ("testfile.rar5.rar", "rar5")] {
+            let archive_path = rar_fixture(fixture);
+            assert_eq!(detect_format(&archive_path).unwrap().label(), "RAR");
+            let info = open_archive(archive_path.clone(), None).unwrap();
+            assert_eq!(info.format, "RAR");
+            assert_eq!(info.entries.len(), 1);
+            assert_eq!(info.entries[0].path, "testfile.txt");
+            assert!(!info.entries[0].encrypted);
+            let output = root.join(output_name);
+            let summary = extract_archive(
+                archive_path, output.clone(), false, None, None,
+                ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+            ).unwrap();
+            assert_eq!(summary.extracted_files, 1);
+            assert_eq!(summary.processed_bytes, info.total_size);
+            assert_eq!(fs::read_to_string(output.join("testfile.txt")).unwrap(), "Testing 123\n");
+        }
+    }
+
+    #[test]
+    fn smart_extracts_rar_and_selects_solid_entries() {
+        let root = TestDir::new("rar-selection");
+        for fixture in ["testfile.rar3.cbr", "testfile.rar5.cbr"] {
+            let archive_path = rar_fixture(fixture);
+            let info = open_archive(archive_path.clone(), None).unwrap();
+            assert_eq!(info.entries.len(), 2);
+            let output = root.join(format!("{fixture}-output"));
+            let summary = extract_archive(
+                archive_path, output.clone(), true, None, None,
+                ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+            ).unwrap();
+            assert_eq!(summary.extracted_files, 2);
+            let destination = PathBuf::from(summary.destination);
+            assert_eq!(fs::metadata(destination.join("testfile.png")).unwrap().len(), 87);
+            assert_eq!(fs::metadata(destination.join("testfile.jpg")).unwrap().len(), 220);
+        }
+
+        for fixture in ["testfile.rar3.solid.cbr", "testfile.rar5.solid.cbr"] {
+            let archive_path = rar_fixture(fixture);
+            let info = open_archive(archive_path.clone(), None).unwrap();
+            let selected = info.entries.iter().find(|entry| entry.path == "testfile.png").unwrap();
+            let output = root.join(format!("{fixture}-selected"));
+            let summary = extract_archive(
+                archive_path, output.clone(), false, Some(vec![selected.id.clone()]), None,
+                ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+            ).unwrap();
+            assert_eq!(summary.extracted_files, 1);
+            assert!(output.join("testfile.png").is_file());
+            assert!(!output.join("testfile.jpg").exists());
+        }
+    }
+
+    #[test]
+    fn previews_rar_entry_with_system_preview_pipeline() {
+        let archive_path = rar_fixture("testfile.rar3.cbr");
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        let selected = info.entries.iter().find(|entry| entry.path == "testfile.jpg").unwrap();
+        let (preview, preview_directory) = preview_archive_entry(archive_path, &selected.id, None).unwrap();
+        assert_eq!(fs::metadata(preview).unwrap().len(), 220);
+        assert!(!preview_directory.join("testfile.png").exists());
+        fs::remove_dir_all(preview_directory).unwrap();
+    }
+
+    #[test]
+    fn handles_rar_file_and_header_passwords() {
+        let root = TestDir::new("rar-passwords");
+        let protected = rar_fixture("protected.rar");
+        let info = open_archive(protected.clone(), None).unwrap();
+        assert!(info.entries[0].encrypted);
+        let missing = extract_archive(
+            protected.clone(), root.join("missing"), false, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap_err();
+        assert!(matches!(missing, ArchiveError::PasswordRequired));
+        let wrong = extract_archive(
+            protected.clone(), root.join("wrong"), false, None, Some("wrong"),
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap_err();
+        assert!(matches!(wrong, ArchiveError::InvalidPassword));
+        let output = root.join("protected-output");
+        extract_archive(
+            protected, output.clone(), false, None, Some("AZip-secret"),
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(fs::read_to_string(output.join("secret.txt")).unwrap(), "AZip encrypted RAR content\n");
+
+        let headers = rar_fixture("headers.rar");
+        assert!(matches!(open_archive(headers.clone(), None), Err(ArchiveError::PasswordRequired)));
+        assert!(matches!(open_archive(headers.clone(), Some("wrong")), Err(ArchiveError::InvalidPassword)));
+        let info = open_archive(headers.clone(), Some("AZip-secret")).unwrap();
+        assert!(info.entries.iter().all(|entry| entry.encrypted));
+        let output = root.join("headers-output");
+        extract_archive(
+            headers, output.clone(), false, None, Some("AZip-secret"),
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(fs::read_to_string(output.join("secret.txt")).unwrap(), "AZip encrypted RAR content\n");
+    }
+
+    #[test]
+    fn removes_macos_metadata_and_copies_conflicting_rar_destination() {
+        let root = TestDir::new("rar-metadata");
+        let archive_path = rar_fixture("metadata.rar");
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        assert_eq!(info.entries.len(), 3);
+        assert!(info.entries.iter().all(|entry| !is_macos_metadata_path(&entry.path)));
+        let output = root.join("output");
+        let first = extract_archive(
+            archive_path.clone(), output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(first.extracted_files, 2);
+        assert_eq!(fs::read_to_string(output.join("metadata/docs/hello.txt")).unwrap(), "RAR normal file\n");
+        assert_eq!(fs::read_to_string(output.join("metadata/root.txt")).unwrap(), "RAR root file\n");
+        assert!(!output.join("metadata/__MACOSX").exists());
+        let second = extract_archive(
+            archive_path, output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Copy, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(PathBuf::from(second.destination), fs::canonicalize(output.join("metadata (2)")).unwrap());
+        assert!(output.join("metadata (2)/docs/hello.txt").is_file());
     }
 }

@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
 pub const AZIP_BUNDLE_ID: &str = "app.azip.desktop";
-pub const SUPPORTED_EXTENSIONS: [&str; 16] = [
-    "zip", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
+pub const SUPPORTED_EXTENSIONS: [&str; 17] = [
+    "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
     "jar", "ipa", "apk", "cbz",
 ];
 
@@ -395,7 +395,7 @@ mod tests {
         ])
         .expect("valid selection");
         assert_eq!(selected.into_iter().collect::<Vec<_>>(), ["7z", "zip"]);
-        for invalid in [".zip", "ZIP", "rar", "../zip", ""] {
+        for invalid in [".zip", "ZIP", "exe", "../zip", ""] {
             assert!(validate_extensions(vec![invalid.to_string()]).is_err());
         }
     }

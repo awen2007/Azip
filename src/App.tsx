@@ -254,7 +254,7 @@ export default function App() {
       title: "打开压缩包",
       filters: [{
         name: "压缩包",
-        extensions: ["zip", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "jar", "ipa", "apk", "cbz"],
+        extensions: ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "jar", "ipa", "apk", "cbz"],
       }],
     });
     if (typeof path === "string") await loadArchive(path);
@@ -510,7 +510,7 @@ export default function App() {
               <kbd>⌘ O</kbd>
             </button>
             <div className="format-list">
-              {["ZIP", "7Z", "TAR", "GZ", "BZ2", "XZ", "ZST"].map((format) => <span key={format}>{format}</span>)}
+              {["ZIP", "7Z", "RAR", "TAR", "GZ", "BZ2", "XZ", "ZST"].map((format) => <span key={format}>{format}</span>)}
             </div>
             {recent.length > 0 && (
               <section className="recent-section">
@@ -670,7 +670,7 @@ export default function App() {
         </div>
       )}
 
-      {dragging && <div className="drag-overlay"><div><ArchiveRestore size={42} /><strong>松开以打开压缩包</strong><span>支持 ZIP、7Z、TAR 及常见压缩格式</span></div></div>}
+      {dragging && <div className="drag-overlay"><div><ArchiveRestore size={42} /><strong>松开以打开压缩包</strong><span>支持 ZIP、7Z、RAR、TAR 及常见压缩格式</span></div></div>}
     </div>
   );
 }
