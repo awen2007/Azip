@@ -42,7 +42,7 @@ export interface ExtractSummary {
 export type CompressionFormat = "zip" | "7z" | "tar.gz";
 
 export interface CompressProgress {
-  stage: "preparing" | "compressing" | "finished";
+  stage: "preparing" | "compressing" | "splitting" | "finished";
   currentFile: string;
   processedBytes: number;
   totalBytes: number;
@@ -56,6 +56,8 @@ export interface CompressSummary {
   compressedFiles: number;
   sourceBytes: number;
   compressedBytes: number;
+  volumeCount: number;
+  isSplit: boolean;
 }
 
 export interface FinderRequest {

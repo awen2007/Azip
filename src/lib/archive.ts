@@ -48,6 +48,7 @@ export function compressPaths(options: {
   destination: string;
   format: CompressionFormat;
   password?: string;
+  volumeSize?: number;
   onProgress: (progress: CompressProgress) => void;
 }) {
   const channel = new Channel<CompressProgress>();
@@ -57,6 +58,7 @@ export function compressPaths(options: {
     destination: options.destination,
     format: options.format,
     password: options.password,
+    volumeSize: options.volumeSize,
     onProgress: channel,
   });
 }

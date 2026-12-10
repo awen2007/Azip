@@ -39,6 +39,9 @@ export default function CompressDialog({ initialPaths, onClose, onDone }: Props)
   const [destination, setDestination] = useState(() => defaultOutput(initialPaths, "zip"));
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [volumeSize, setVolumeSize] = useState("100");
+  const [volumeUnit, setVolumeUnit] = useState<"MB" | "GB">("MB");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<CompressProgress | null>(null);
@@ -88,6 +91,16 @@ export default function CompressDialog({ initialPaths, onClose, onDone }: Props)
       setError("请选择压缩包保存位置");
       return;
     }
+    let volumeSizeBytes: number | undefined;
+    if (format !== "tar.gz" && splitEnabled) {
+      const amount = Number(volumeSize);
+      const maximum = volumeUnit === "MB" ? 1024 * 1024 : 1024;
+      if (!Number.isInteger(amount) || amount < 1 || amount > maximum) {
+        setError(`每卷大小需为 1–${maximum} ${volumeUnit} 的整数`);
+        return;
+      }
+      volumeSizeBytes = amount * (volumeUnit === "MB" ? 1024 * 1024 : 1024 * 1024 * 1024);
+    }
     setRunning(true);
     setError("");
     setProgress(null);
@@ -97,6 +110,7 @@ export default function CompressDialog({ initialPaths, onClose, onDone }: Props)
         destination: destination.trim(),
         format,
         password: format === "tar.gz" ? undefined : password || undefined,
+        volumeSize: format === "tar.gz" ? undefined : volumeSizeBytes,
         onProgress: setProgress,
       });
       onDone(summary);
@@ -152,6 +166,27 @@ export default function CompressDialog({ initialPaths, onClose, onDone }: Props)
                 <input value={destination} onChange={(event) => setDestination(event.target.value)} spellCheck={false} />
                 <button type="button" onClick={chooseDestination}>位置…</button>
               </div>
+
+              {format !== "tar.gz" && (
+                <div className="split-settings">
+                  <div className="split-header">
+                    <label className="split-toggle">
+                      <input type="checkbox" checked={splitEnabled} onChange={(event) => setSplitEnabled(event.target.checked)} />
+                      <span>分卷压缩</span>
+                    </label>
+                    {splitEnabled && (
+                      <div className="volume-size-control">
+                        <input type="number" min="1" max={volumeUnit === "MB" ? 1024 * 1024 : 1024} step="1" value={volumeSize} onChange={(event) => setVolumeSize(event.target.value)} aria-label="每卷大小" />
+                        <select value={volumeUnit} onChange={(event) => setVolumeUnit(event.target.value as "MB" | "GB")} aria-label="每卷大小单位">
+                          <option value="MB">MB</option>
+                          <option value="GB">GB</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  {splitEnabled && <p>每卷指定大小，生成 .{format}.001、.{format}.002…，请保留全部分卷。</p>}
+                </div>
+              )}
 
               {format === "tar.gz" ? (
                 <p className="safe-note">TAR.GZ 格式不支持密码加密</p>

@@ -319,6 +319,14 @@ input[type="checkbox"]:checked::after { content: ""; display: block; width: 6px;
 .password-field { height: 37px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border: 1px solid var(--border-strong); border-radius: 7px; margin-bottom: 18px; color: var(--text-secondary); }
 .password-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .password-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 12px; user-select: text; }
+.split-settings { margin: -4px 0 18px; }
+.split-header { min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.split-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; cursor: pointer; }
+.volume-size-control { display: flex; align-items: center; gap: 6px; }
+.volume-size-control input { width: 76px; height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 6px; outline: 0; background: var(--surface-secondary); color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; }
+.volume-size-control input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.volume-size-control select { height: 30px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-secondary); color: var(--text); padding: 0 6px; font-size: 10px; }
+.split-settings > p { margin: 5px 0 0; color: var(--text-tertiary); font-size: 9px; line-height: 1.5; }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .policy-row .field-label { margin-bottom: 3px; }
 .policy-row p { margin: 0; color: var(--text-tertiary); font-size: 9px; }

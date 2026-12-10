@@ -449,7 +449,9 @@ export default function App() {
   function compressionDone(summary: CompressSummary) {
     setCompressSources(null);
     setToast({
-      message: `已压缩 ${summary.compressedFiles} 个文件，保存到 ${summary.path}`,
+      message: summary.isSplit
+        ? `已压缩 ${summary.compressedFiles} 个文件，生成 ${summary.volumeCount} 个分卷，保存到 ${summary.path}`
+        : `已压缩 ${summary.compressedFiles} 个文件，保存到 ${summary.path}`,
       path: summary.path,
       kind: "file",
     });

@@ -112,6 +112,7 @@ async fn compress_paths(
     destination: String,
     format: CompressionFormat,
     password: Option<String>,
+    volume_size: Option<u64>,
     on_progress: Channel<CompressProgress>,
 ) -> Result<CompressSummary, String> {
     tokio::task::spawn_blocking(move || {
@@ -120,6 +121,7 @@ async fn compress_paths(
             PathBuf::from(destination),
             format,
             password.as_deref(),
+            volume_size,
             on_progress,
         )
     })
