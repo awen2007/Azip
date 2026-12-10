@@ -10,6 +10,7 @@ import type {
   ExtractSummary,
   FinderRequest,
   FinderExtensionStatus,
+  FileAssociationCatalog,
 } from "../types";
 
 export function openArchive(path: string, password?: string) {
@@ -94,6 +95,18 @@ export function repairFinderExtension() {
 
 export function openFinderExtensionSettings() {
   return invoke<void>("open_finder_extension_settings");
+}
+
+export function getFileAssociations() {
+  return invoke<FileAssociationCatalog>("file_associations");
+}
+
+export function applyFileAssociations(extensions: string[]) {
+  return invoke<FileAssociationCatalog>("apply_file_associations", { extensions });
+}
+
+export function restoreFileAssociations() {
+  return invoke<FileAssociationCatalog>("restore_file_associations");
 }
 
 export function openExternalUrl(url: string) {

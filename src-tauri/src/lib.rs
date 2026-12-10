@@ -1,5 +1,6 @@
 mod archive;
 mod compress;
+mod file_associations;
 
 use archive::{ArchiveInfo, ConflictPolicy, DirectoryPolicy, ExtractProgress, ExtractSummary};
 use compress::{CompressProgress, CompressSummary, CompressionFormat};
@@ -317,6 +318,27 @@ async fn repair_finder_extension() -> Result<FinderExtensionStatus, String> {
 }
 
 #[tauri::command]
+async fn file_associations() -> Result<file_associations::FileAssociationCatalog, String> {
+    tokio::task::spawn_blocking(file_associations::catalog)
+        .await
+        .map_err(|error| format!("文件关联检测任务失败：{error}"))?
+}
+
+#[tauri::command]
+async fn apply_file_associations(extensions: Vec<String>) -> Result<file_associations::FileAssociationCatalog, String> {
+    tokio::task::spawn_blocking(move || file_associations::apply(extensions))
+        .await
+        .map_err(|error| format!("文件关联设置任务失败：{error}"))?
+}
+
+#[tauri::command]
+async fn restore_file_associations() -> Result<file_associations::FileAssociationCatalog, String> {
+    tokio::task::spawn_blocking(file_associations::restore)
+        .await
+        .map_err(|error| format!("默认应用恢复任务失败：{error}"))?
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let parsed = tauri::Url::parse(&url).map_err(|_| "无效的下载地址".to_string())?;
     if parsed.scheme() != "https" {
@@ -370,7 +392,7 @@ pub fn run() {
             Ok(())
         })
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open_archive, extract_archive, compress_paths, cancel_extract, open_archive_entry, show_in_finder, open_destination, take_opened_archives, take_finder_requests, finder_extension_status, repair_finder_extension, open_finder_extension_settings, open_external_url])
+        .invoke_handler(tauri::generate_handler![open_archive, extract_archive, compress_paths, cancel_extract, open_archive_entry, show_in_finder, open_destination, take_opened_archives, take_finder_requests, finder_extension_status, repair_finder_extension, open_finder_extension_settings, file_associations, apply_file_associations, restore_file_associations, open_external_url])
         .build(tauri::generate_context!())
         .expect("error while building AZip")
         .run(|app, event| {

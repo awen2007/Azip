@@ -73,6 +73,20 @@ export interface FinderExtensionStatus {
   expectedPath: string | null;
 }
 
+export interface FileAssociationItem {
+  extension: string;
+  uti: string;
+  defaultHandler: string | null;
+  defaultAppName: string | null;
+  associated: boolean;
+  canRestore: boolean;
+}
+
+export interface FileAssociationCatalog {
+  supported: boolean;
+  items: FileAssociationItem[];
+}
+
 export interface RecentArchive {
   path: string;
   name: string;

@@ -4,20 +4,25 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileArchive,
   LoaderCircle,
   RefreshCw,
+  RotateCcw,
   Settings,
   Wrench,
   X,
 } from "lucide-react";
 import {
+  applyFileAssociations,
+  getFileAssociations,
   getFinderExtensionStatus,
   openExternalUrl,
   openFinderExtensionSettings,
   repairFinderExtension,
+  restoreFileAssociations,
 } from "../lib/archive";
 import { checkForUpdates, UPDATE_FEED_URL, type UpdateCheckResult } from "../lib/updates";
-import type { FinderExtensionStatus } from "../types";
+import type { FileAssociationCatalog, FinderExtensionStatus } from "../types";
 import { cleanError } from "../utils";
 
 interface Props {
@@ -39,6 +44,10 @@ function finderPresentation(status: FinderExtensionStatus | null) {
   return { label: "未注册", tone: "warning", description: "系统尚未注册 AZip Finder 扩展，可尝试一键修复。" };
 }
 
+function associatedExtensions(catalog: FileAssociationCatalog) {
+  return new Set(catalog.items.filter((item) => item.associated).map((item) => item.extension));
+}
+
 export default function SettingsDialog({ onClose }: Props) {
   const [version, setVersion] = useState("");
   const [finderStatus, setFinderStatus] = useState<FinderExtensionStatus | null>(null);
@@ -46,6 +55,10 @@ export default function SettingsDialog({ onClose }: Props) {
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [associationCatalog, setAssociationCatalog] = useState<FileAssociationCatalog | null>(null);
+  const [associationSelection, setAssociationSelection] = useState<Set<string>>(new Set());
+  const [associationBusy, setAssociationBusy] = useState<"loading" | "apply" | "restore" | null>(null);
+  const [associationNotice, setAssociationNotice] = useState("");
 
   const loadFinderStatus = useCallback(async () => {
     setFinderBusy("loading");
@@ -59,10 +72,25 @@ export default function SettingsDialog({ onClose }: Props) {
     }
   }, []);
 
+  const loadAssociations = useCallback(async () => {
+    setAssociationBusy("loading");
+    setError("");
+    try {
+      const catalog = await getFileAssociations();
+      setAssociationCatalog(catalog);
+      setAssociationSelection(associatedExtensions(catalog));
+    } catch (reason) {
+      setError(cleanError(reason));
+    } finally {
+      setAssociationBusy(null);
+    }
+  }, []);
+
   useEffect(() => {
     void getVersion().then(setVersion).catch((reason) => setError(cleanError(reason)));
     void loadFinderStatus();
-  }, [loadFinderStatus]);
+    void loadAssociations();
+  }, [loadFinderStatus, loadAssociations]);
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
@@ -90,6 +118,63 @@ export default function SettingsDialog({ onClose }: Props) {
     }
   }
 
+  function toggleAssociation(extension: string) {
+    setAssociationNotice("");
+    setAssociationSelection((current) => {
+      const next = new Set(current);
+      if (next.has(extension)) next.delete(extension);
+      else next.add(extension);
+      return next;
+    });
+  }
+
+  async function applyAssociations() {
+    const requested = new Set(associationSelection);
+    setAssociationBusy("apply");
+    setError("");
+    setAssociationNotice("");
+    try {
+      const catalog = await applyFileAssociations(Array.from(requested));
+      setAssociationCatalog(catalog);
+      setAssociationSelection(associatedExtensions(catalog));
+      const unresolved = catalog.items.filter((item) => item.associated && !requested.has(item.extension));
+      setAssociationNotice(unresolved.length
+        ? `设置已应用；${unresolved.map((item) => `.${item.extension}`).join("、")} 没有原默认应用记录，因此仍由 AZip 打开。`
+        : "文件关联设置已应用。");
+    } catch (reason) {
+      const message = cleanError(reason);
+      try {
+        const catalog = await getFileAssociations();
+        setAssociationCatalog(catalog);
+        setAssociationSelection(associatedExtensions(catalog));
+      } catch {
+        // Preserve the original operation error if the status refresh also fails.
+      }
+      setError(message);
+    } finally {
+      setAssociationBusy(null);
+    }
+  }
+
+  async function restoreAssociations() {
+    setAssociationBusy("restore");
+    setError("");
+    setAssociationNotice("");
+    try {
+      const catalog = await restoreFileAssociations();
+      setAssociationCatalog(catalog);
+      setAssociationSelection(associatedExtensions(catalog));
+      const unresolved = catalog.items.filter((item) => item.associated);
+      setAssociationNotice(unresolved.length
+        ? `已恢复有记录的格式；${unresolved.map((item) => `.${item.extension}`).join("、")} 没有可恢复的原默认应用。`
+        : "已恢复之前的默认应用。");
+    } catch (reason) {
+      setError(cleanError(reason));
+    } finally {
+      setAssociationBusy(null);
+    }
+  }
+
   async function checkUpdates() {
     setChecking(true);
     setError("");
@@ -104,6 +189,12 @@ export default function SettingsDialog({ onClose }: Props) {
   }
 
   const finder = finderPresentation(finderStatus);
+  const currentAssociations = associationCatalog ? associatedExtensions(associationCatalog) : new Set<string>();
+  const associationDirty = Boolean(associationCatalog) && (
+    currentAssociations.size !== associationSelection.size
+    || Array.from(currentAssociations).some((extension) => !associationSelection.has(extension))
+  );
+  const canRestoreAssociations = Boolean(associationCatalog?.items.some((item) => item.canRestore));
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
@@ -138,6 +229,58 @@ export default function SettingsDialog({ onClose }: Props) {
                 </div>
                 {updateResult.hasUpdate && <button className="button primary" onClick={() => void openExternalUrl(updateResult.downloadUrl)}><Download size={14} /> 下载更新</button>}
               </div>
+            )}
+          </section>
+
+          <section className="settings-section">
+            <h3><FileArchive size={15} /> 文件关联</h3>
+            <p className="settings-hint association-intro">选择由 AZip 双击打开的格式。勾选后需点击“应用关联设置”，取消勾选会优先恢复之前的默认应用；macOS 可能要求逐个确认更改。</p>
+            {associationCatalog?.supported === false ? (
+              <p className="settings-hint">当前平台的文件关联管理尚未支持。</p>
+            ) : (
+              <>
+                <div className="association-toolbar">
+                  <span>{associationCatalog ? `已关联 ${currentAssociations.size} / ${associationCatalog.items.length} 种格式` : "正在读取关联状态…"}</span>
+                  <div>
+                    <button className="association-choice-button" disabled={associationBusy !== null || !associationCatalog} onClick={() => {
+                      setAssociationNotice("");
+                      setAssociationSelection(new Set(associationCatalog?.items.map((item) => item.extension)));
+                    }}>全选</button>
+                    <button className="association-choice-button" disabled={associationBusy !== null || !associationCatalog} onClick={() => {
+                      setAssociationNotice("");
+                      setAssociationSelection(new Set());
+                    }}>清空选择</button>
+                  </div>
+                </div>
+                {associationCatalog && (
+                  <div className="association-grid">
+                    {associationCatalog.items.map((item) => (
+                      <label className={`association-item ${item.associated ? "associated" : ""}`} key={item.extension} title={`${item.uti}\n${item.defaultHandler || "系统未设置默认应用"}`}>
+                        <input
+                          type="checkbox"
+                          checked={associationSelection.has(item.extension)}
+                          disabled={associationBusy !== null}
+                          onChange={() => toggleAssociation(item.extension)}
+                        />
+                        <strong>.{item.extension}</strong>
+                        <span>{item.defaultAppName || item.defaultHandler || "系统未设置"}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <div className="settings-actions">
+                  <button className="button primary" onClick={() => void applyAssociations()} disabled={associationBusy !== null || !associationDirty}>
+                    {associationBusy === "apply" ? <LoaderCircle size={14} className="spin" /> : <CheckCircle2 size={14} />}
+                    {associationBusy === "apply" ? "正在应用" : "应用关联设置"}
+                  </button>
+                  <button className="button secondary" onClick={() => void restoreAssociations()} disabled={associationBusy !== null || !canRestoreAssociations}>
+                    {associationBusy === "restore" ? <LoaderCircle size={14} className="spin" /> : <RotateCcw size={14} />}
+                    {associationBusy === "restore" ? "正在恢复" : "恢复之前"}
+                  </button>
+                </div>
+                {associationNotice && <div className="association-notice" role="status">{associationNotice}</div>}
+                <p className="settings-hint">每个格式下方显示当前默认应用。若某格式从未记录过其他默认应用，取消关联后可能仍显示 AZip。</p>
+              </>
             )}
           </section>
 

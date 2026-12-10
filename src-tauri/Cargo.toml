@@ -1,6 +1,6 @@
 [package]
 name = "azip"
-version = "0.2.8"
+version = "0.2.9"
 description = "A fast, safe and cross-platform archive extractor"
 edition = "2021"
 rust-version = "1.85"
@@ -11,6 +11,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = [] }
@@ -28,6 +29,9 @@ xz2 = "0.1"
 zstd = "0.13"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
 
 [profile.dev]
 incremental = true
