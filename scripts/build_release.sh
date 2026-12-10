@@ -44,4 +44,9 @@ codesign --verify --deep --strict "$STAGE/AZip.app"
 
 hdiutil create -volname AZip -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 hdiutil verify "$DMG"
+
+# 暂存副本只用于生成 DMG。保留它们会让 LaunchServices 在“打开方式”中
+# 重复列出每个历史版本；打包完成后删除，正式注册始终指向 /Applications。
+rm -rf "$STAGE"
+
 echo "已生成经过签名和沙盒校验的安装包：$DMG"
