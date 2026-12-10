@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src-tauri/target/
+macos/AZipFinderSync.appex/
+artifacts/
+release/
+working files/
+reference/
+design/azip-icons-screenshots/
+.DS_Store
+*.log

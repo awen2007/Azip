@@ -1,0 +1,300 @@
+{
+  "pageType": "content",
+  "background": {
+    "type": "solid",
+    "color": "#FFFFFF00"
+  },
+  "elements": [
+    {
+      "elementId": "full-c-base",
+      "elementType": "shape",
+      "bounds": [
+        100.0,
+        100.0,
+        824.0,
+        824.0
+      ],
+      "shapeName": "custom",
+      "fill": {
+        "type": "gradient",
+        "gradientType": "linear",
+        "angle": 135,
+        "stops": [
+          {
+            "position": 0,
+            "color": "#3167F6"
+          },
+          {
+            "position": 0.55,
+            "color": "#1678E5"
+          },
+          {
+            "position": 1,
+            "color": "#078FCF"
+          }
+        ]
+      },
+      "viewBox": [
+        1024,
+        1024
+      ],
+      "path": "M256,0 H768 C909,0 1024,115 1024,256 V768 C1024,909 909,1024 768,1024 H256 C115,1024 0,909 0,768 V256 C0,115 115,0 256,0 Z",
+      "border": {
+        "style": "solid",
+        "width": 1.609,
+        "color": "#FFFFFF30"
+      },
+      "shadow": {
+        "blur": 19.312,
+        "color": "#0B4C8A2E",
+        "offset": [
+          0.0,
+          9.656
+        ]
+      }
+    },
+    {
+      "elementId": "full-c-top-light",
+      "elementType": "shape",
+      "bounds": [
+        180.469,
+        116.094,
+        663.062,
+        346.016
+      ],
+      "shapeName": "ellipse",
+      "fill": {
+        "type": "gradient",
+        "gradientType": "radial",
+        "stops": [
+          {
+            "position": 0,
+            "color": "#FFFFFF24"
+          },
+          {
+            "position": 1,
+            "color": "#FFFFFF00"
+          }
+        ]
+      }
+    },
+    {
+      "elementId": "full-c-letter-z",
+      "elementType": "shape",
+      "bounds": [
+        252.891,
+        244.844,
+        518.219,
+        534.312
+      ],
+      "shapeName": "custom",
+      "fill": {
+        "type": "solid",
+        "color": "#FFFFFFF5"
+      },
+      "viewBox": [
+        1000,
+        1000
+      ],
+      "path": "M80,80 H920 V260 L460,740 H920 V920 H80 V740 L540,260 H80 Z",
+      "shadow": {
+        "blur": 9.656,
+        "color": "#0B4C8A24",
+        "offset": [
+          0.0,
+          5.633
+        ]
+      }
+    },
+    {
+      "elementId": "full-c-z-spine",
+      "elementType": "line",
+      "bounds": [
+        421.875,
+        373.594,
+        177.031,
+        241.406
+      ],
+      "viewBox": [
+        220,
+        300
+      ],
+      "points": "220,0 0,300",
+      "curve": "sharp",
+      "border": {
+        "style": "solid",
+        "width": 14.484,
+        "color": "#1768C7"
+      }
+    },
+    {
+      "elementId": "full-c-z-tooth-0",
+      "elementType": "shape",
+      "bounds": [
+        573.156,
+        366.352,
+        51.5,
+        14.484
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        40000
+      ],
+      "rotation": -45
+    },
+    {
+      "elementId": "full-c-z-tooth-1",
+      "elementType": "shape",
+      "bounds": [
+        543.6510000000001,
+        406.586,
+        51.5,
+        14.484
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        40000
+      ],
+      "rotation": -45
+    },
+    {
+      "elementId": "full-c-z-tooth-2",
+      "elementType": "shape",
+      "bounds": [
+        514.146,
+        446.82,
+        51.5,
+        14.484
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        40000
+      ],
+      "rotation": -45
+    },
+    {
+      "elementId": "full-c-z-tooth-3",
+      "elementType": "shape",
+      "bounds": [
+        484.641,
+        487.055,
+        51.5,
+        14.484
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        40000
+      ],
+      "rotation": -45
+    },
+    {
+      "elementId": "full-c-z-tooth-4",
+      "elementType": "shape",
+      "bounds": [
+        455.135,
+        527.289,
+        51.5,
+        14.484
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        40000
+      ],
+      "rotation": -45
+    },
+    {
+      "elementId": "full-c-z-tooth-5",
+      "elementType": "shape",
+      "bounds": [
+        425.63,
+        567.523,
+        51.5,
+        14.484
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        40000
+      ],
+      "rotation": -45
+    },
+    {
+      "elementId": "full-c-z-tooth-6",
+      "elementType": "shape",
+      "bounds": [
+        396.125,
+        607.758,
+        51.5,
+        14.484
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        40000
+      ],
+      "rotation": -45
+    },
+    {
+      "elementId": "full-c-z-pull",
+      "elementType": "shape",
+      "bounds": [
+        405.781,
+        590.8589999999999,
+        77.25,
+        93.344
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#1768C7"
+      },
+      "adjustments": [
+        24000
+      ]
+    },
+    {
+      "elementId": "full-c-z-pull-hole",
+      "elementType": "shape",
+      "bounds": [
+        431.531,
+        614.195,
+        25.75,
+        30.578
+      ],
+      "shapeName": "roundRect",
+      "fill": {
+        "type": "solid",
+        "color": "#FFFFFFF5"
+      },
+      "adjustments": [
+        30000
+      ]
+    }
+  ]
+}

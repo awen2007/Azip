@@ -1,0 +1,39 @@
+[package]
+name = "azip"
+version = "0.2.8"
+description = "A fast, safe and cross-platform archive extractor"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "azip_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+zip = { version = "9.9", default-features = false, features = ["aes-crypto", "deflate64", "deflate", "bzip2", "zstd", "lzma", "xz", "ppmd"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "util", "compress", "bzip2", "ppmd", "deflate", "brotli", "lz4", "zstd"] }
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.5"
+xz2 = "0.1"
+zstd = "0.13"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7"
+
+[profile.dev]
+incremental = true
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true

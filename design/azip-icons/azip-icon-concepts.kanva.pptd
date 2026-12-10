@@ -1,0 +1,26 @@
+{
+  "version": "v2",
+  "title": "AZip macOS 应用图标方案",
+  "size": [
+    1024,
+    1024
+  ],
+  "theme": {
+    "colors": {
+      "primary": "#1768C7",
+      "text": "#152238"
+    },
+    "textStyles": {
+      "body": {
+        "fontSize": 17,
+        "color": "#667085"
+      }
+    }
+  },
+  "pages": [
+    "pages/1-icon.page",
+    "pages/2-icon.page",
+    "pages/3-icon.page",
+    "pages/4-icon.page"
+  ]
+}

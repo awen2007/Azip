@@ -1,0 +1,1160 @@
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use sevenz_rust2::{ArchiveReader, Password};
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{self, BufReader, Read, Write},
+    path::{Component, Path, PathBuf},
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+use tauri::ipc::Channel;
+use zip::ZipArchive;
+
+const COPY_BUFFER_SIZE: usize = 128 * 1024;
+const SEVEN_Z_MEMORY_LIMIT_KB: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveEntry {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub compressed_size: u64,
+    pub modified: Option<i64>,
+    pub is_dir: bool,
+    pub encrypted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveInfo {
+    pub path: String,
+    pub name: String,
+    pub format: String,
+    pub entries: Vec<ArchiveEntry>,
+    pub total_size: u64,
+    pub compressed_size: u64,
+    pub used_password: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictPolicy {
+    Overwrite,
+    Skip,
+    Rename,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DirectoryPolicy {
+    Prompt,
+    Overwrite,
+    Copy,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractProgress {
+    pub stage: String,
+    pub current_file: String,
+    pub processed_bytes: u64,
+    pub total_bytes: u64,
+    pub completed_files: usize,
+    pub total_files: usize,
+    pub percent: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractSummary {
+    pub destination: String,
+    pub extracted_files: usize,
+    pub skipped_files: usize,
+    pub processed_bytes: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArchiveError {
+    #[error("{0}")]
+    Io(#[from] io::Error),
+    #[error("{0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("PASSWORD_REQUIRED: 此压缩包需要密码")]
+    PasswordRequired,
+    #[error("INVALID_PASSWORD: 密码不正确，或压缩包数据已损坏")]
+    InvalidPassword,
+    #[error("CANCELLED: 解压已取消")]
+    Cancelled,
+    #[error("DESTINATION_EXISTS: {0}")]
+    DestinationExists(String),
+    #[error("不支持的压缩格式或编码：{0}")]
+    Unsupported(String),
+    #[error("压缩包包含不安全路径：{0}")]
+    UnsafePath(String),
+    #[error("{0}")]
+    Message(String),
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Format {
+    Zip,
+    SevenZ,
+    Tar,
+    TarGz,
+    TarBz2,
+    TarXz,
+    TarZst,
+    Gz,
+    Bz2,
+    Xz,
+    Zst,
+}
+
+impl Format {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Zip => "ZIP",
+            Self::SevenZ => "7Z",
+            Self::Tar => "TAR",
+            Self::TarGz => "TAR.GZ",
+            Self::TarBz2 => "TAR.BZ2",
+            Self::TarXz => "TAR.XZ",
+            Self::TarZst => "TAR.ZST",
+            Self::Gz => "GZIP",
+            Self::Bz2 => "BZIP2",
+            Self::Xz => "XZ",
+            Self::Zst => "ZSTD",
+        }
+    }
+
+    fn is_tar(self) -> bool {
+        matches!(self, Self::Tar | Self::TarGz | Self::TarBz2 | Self::TarXz | Self::TarZst)
+    }
+
+    fn is_single(self) -> bool {
+        matches!(self, Self::Gz | Self::Bz2 | Self::Xz | Self::Zst)
+    }
+}
+
+fn detect_format(path: &Path) -> Result<Format, ArchiveError> {
+    let mut file = File::open(path)?;
+    let mut header = [0_u8; 512];
+    let count = file.read(&mut header)?;
+    let bytes = &header[..count];
+    let lower = path.to_string_lossy().to_lowercase();
+
+    if bytes.starts_with(&[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) {
+        return Ok(Format::SevenZ);
+    }
+    if bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04])
+        || bytes.starts_with(&[0x50, 0x4b, 0x05, 0x06])
+        || bytes.starts_with(&[0x50, 0x4b, 0x07, 0x08])
+    {
+        return Ok(Format::Zip);
+    }
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        return Ok(if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") { Format::TarGz } else { Format::Gz });
+    }
+    if bytes.starts_with(b"BZh") {
+        return Ok(if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") || lower.ends_with(".tbz") { Format::TarBz2 } else { Format::Bz2 });
+    }
+    if bytes.starts_with(&[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]) {
+        return Ok(if lower.ends_with(".tar.xz") || lower.ends_with(".txz") { Format::TarXz } else { Format::Xz });
+    }
+    if bytes.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        return Ok(if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") { Format::TarZst } else { Format::Zst });
+    }
+    if bytes.len() > 262 && (&bytes[257..262] == b"ustar" || lower.ends_with(".tar")) {
+        return Ok(Format::Tar);
+    }
+    Err(ArchiveError::Unsupported(path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
+pub fn open_archive(path: PathBuf, password: Option<&str>) -> Result<ArchiveInfo, ArchiveError> {
+    if !path.is_file() {
+        return Err(ArchiveError::Message("文件不存在或不是普通文件".into()));
+    }
+    let format = detect_format(&path)?;
+    let compressed_size = path.metadata()?.len();
+    let mut entries = match format {
+        Format::Zip => list_zip(&path)?,
+        Format::SevenZ => list_seven_z(&path, password)?,
+        value if value.is_tar() => list_tar(&path, value)?,
+        value if value.is_single() => vec![single_entry(&path)],
+        _ => unreachable!(),
+    };
+    entries.retain(|entry| !is_macos_metadata_path(&entry.path));
+    let total_size = entries.iter().filter(|entry| !entry.is_dir).map(|entry| entry.size).sum();
+    Ok(ArchiveInfo {
+        path: path.to_string_lossy().into_owned(),
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        format: format.label().into(),
+        entries,
+        total_size,
+        compressed_size,
+        used_password: password.is_some(),
+    })
+}
+
+fn list_zip(path: &Path) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+    let mut archive = ZipArchive::new(BufReader::new(File::open(path)?))?;
+    let mut entries = Vec::with_capacity(archive.len());
+    for index in 0..archive.len() {
+        let entry = archive.by_index_raw(index)?;
+        let path_name = entry.name()?.replace('\\', "/");
+        let modified = entry.last_modified().and_then(|date| {
+            NaiveDate::from_ymd_opt(date.year().into(), date.month().into(), date.day().into())?
+                .and_hms_opt(date.hour().into(), date.minute().into(), date.second().into())
+                .map(|value| value.and_utc().timestamp())
+        });
+        entries.push(ArchiveEntry {
+            id: index.to_string(),
+            name: entry_name(&path_name),
+            path: path_name,
+            size: entry.size(),
+            compressed_size: entry.compressed_size(),
+            modified,
+            is_dir: entry.is_dir(),
+            encrypted: entry.encrypted(),
+        });
+    }
+    Ok(entries)
+}
+
+fn seven_reader(path: &Path, password: Option<&str>) -> Result<ArchiveReader<File>, ArchiveError> {
+    let file = File::open(path)?;
+    ArchiveReader::new_with_memory_limit(
+        file,
+        Password::from(password.unwrap_or("")),
+        SEVEN_Z_MEMORY_LIMIT_KB,
+    )
+    .map_err(|error| {
+        let detail = error.to_string().to_lowercase();
+        if detail.contains("password") || detail.contains("decrypt") {
+            if password.is_some() { ArchiveError::InvalidPassword } else { ArchiveError::PasswordRequired }
+        } else if password.is_some() {
+            ArchiveError::InvalidPassword
+        } else {
+            ArchiveError::Message(format!("无法读取 7z 压缩包：{error}"))
+        }
+    })
+}
+
+fn list_seven_z(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+    let reader = seven_reader(path, password)?;
+    let has_encryption = reader.archive().blocks.iter().any(|block| {
+        block.coders.iter().any(|coder| coder.encoder_method_id() == [0x06, 0xf1, 0x07, 0x01])
+    });
+    Ok(reader.archive().files.iter().enumerate().map(|(index, entry)| {
+        let modified = if entry.has_last_modified_date {
+            SystemTime::from(entry.last_modified_date).duration_since(UNIX_EPOCH).ok().map(|value| value.as_secs() as i64)
+        } else {
+            None
+        };
+        ArchiveEntry {
+            id: index.to_string(),
+            name: entry_name(&entry.name),
+            path: entry.name.replace('\\', "/"),
+            size: entry.size,
+            compressed_size: entry.compressed_size,
+            modified,
+            is_dir: entry.is_directory,
+            encrypted: has_encryption || password.is_some(),
+        }
+    }).collect())
+}
+
+fn compressed_reader(path: &Path, format: Format) -> Result<Box<dyn Read>, ArchiveError> {
+    let file = File::open(path)?;
+    Ok(match format {
+        Format::Tar => Box::new(BufReader::new(file)),
+        Format::TarGz | Format::Gz => Box::new(flate2::read::GzDecoder::new(file)),
+        Format::TarBz2 | Format::Bz2 => Box::new(bzip2::read::BzDecoder::new(file)),
+        Format::TarXz | Format::Xz => Box::new(xz2::read::XzDecoder::new(file)),
+        Format::TarZst | Format::Zst => Box::new(zstd::stream::read::Decoder::new(file)?),
+        _ => return Err(ArchiveError::Unsupported(format.label().into())),
+    })
+}
+
+fn list_tar(path: &Path, format: Format) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+    let mut archive = tar::Archive::new(compressed_reader(path, format)?);
+    let mut result = Vec::new();
+    for (index, item) in archive.entries()?.enumerate() {
+        let entry = item?;
+        let path_name = entry.path()?.to_string_lossy().replace('\\', "/");
+        result.push(ArchiveEntry {
+            id: index.to_string(),
+            name: entry_name(&path_name),
+            path: path_name,
+            size: entry.size(),
+            compressed_size: 0,
+            modified: entry.header().mtime().ok().map(|value| value as i64),
+            is_dir: entry.header().entry_type().is_dir(),
+            encrypted: false,
+        });
+    }
+    Ok(result)
+}
+
+fn single_entry(path: &Path) -> ArchiveEntry {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    ArchiveEntry {
+        id: "0".into(),
+        name: name.clone(),
+        path: name,
+        size: 0,
+        compressed_size: path.metadata().map(|value| value.len()).unwrap_or(0),
+        modified: None,
+        is_dir: false,
+        encrypted: false,
+    }
+}
+
+fn entry_name(path: &str) -> String {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string()
+}
+
+fn is_macos_metadata_path(name: &str) -> bool {
+    name.replace('\\', "/").split('/').any(|component| component == "__MACOSX")
+}
+
+struct ProgressReporter {
+    channel: Channel<ExtractProgress>,
+    processed_bytes: u64,
+    total_bytes: u64,
+    completed_files: usize,
+    total_files: usize,
+    current_file: String,
+    last_emit: Instant,
+}
+
+impl ProgressReporter {
+    fn new(channel: Channel<ExtractProgress>, total_bytes: u64, total_files: usize) -> Self {
+        let mut reporter = Self {
+            channel,
+            processed_bytes: 0,
+            total_bytes,
+            completed_files: 0,
+            total_files,
+            current_file: String::new(),
+            last_emit: Instant::now() - std::time::Duration::from_secs(1),
+        };
+        reporter.emit("preparing", true);
+        reporter
+    }
+
+    fn start_file(&mut self, name: &str) {
+        self.current_file = name.into();
+        self.emit("extracting", true);
+    }
+
+    fn advance(&mut self, count: usize) {
+        self.processed_bytes = self.processed_bytes.saturating_add(count as u64);
+        self.emit("extracting", false);
+    }
+
+    fn finish_file(&mut self) {
+        self.completed_files += 1;
+        self.emit("extracting", true);
+    }
+
+    fn skip_file(&mut self, size: u64) {
+        self.processed_bytes = self.processed_bytes.saturating_add(size);
+        self.completed_files += 1;
+        self.emit("extracting", true);
+    }
+
+    fn emit(&mut self, stage: &str, force: bool) {
+        if !force && self.last_emit.elapsed().as_millis() < 80 {
+            return;
+        }
+        self.last_emit = Instant::now();
+        let percent = if self.total_bytes == 0 {
+            if self.total_files > 0 { self.completed_files as f64 * 100.0 / self.total_files as f64 } else { 0.0 }
+        } else {
+            (self.processed_bytes as f64 * 100.0 / self.total_bytes as f64).min(100.0)
+        };
+        let _ = self.channel.send(ExtractProgress {
+            stage: stage.into(),
+            current_file: self.current_file.clone(),
+            processed_bytes: self.processed_bytes,
+            total_bytes: self.total_bytes,
+            completed_files: self.completed_files,
+            total_files: self.total_files,
+            percent,
+        });
+    }
+}
+
+fn resolve_destination(destination: &str, archive_path: &Path) -> Result<PathBuf, ArchiveError> {
+    let input = destination.trim();
+    if input.is_empty() {
+        return Err(ArchiveError::Message("请选择解压位置".into()));
+    }
+    if input.starts_with("file://") {
+        return tauri::Url::parse(input)
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .ok_or_else(|| ArchiveError::Message(format!("无法识别目标路径：{input}")));
+    }
+    let home = dirs::home_dir();
+    if input == "~" || input.starts_with("~/") || input.starts_with("~\\") {
+        let suffix = input.get(2..).unwrap_or("");
+        return home.map(|path| if input == "~" { path } else { path.join(suffix) })
+            .ok_or_else(|| ArchiveError::Message("无法确定用户主目录".into()));
+    }
+    if input.starts_with('~') {
+        return Err(ArchiveError::Message("暂不支持其他用户的主目录写法，请使用完整路径".into()));
+    }
+    let path = PathBuf::from(input);
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    let special_folder = match input.to_lowercase().as_str() {
+        "desktop" => Some("Desktop"),
+        "downloads" => Some("Downloads"),
+        "documents" => Some("Documents"),
+        _ => None,
+    };
+    if let Some(folder) = special_folder {
+        return home.map(|home| home.join(folder)).ok_or_else(|| ArchiveError::Message("无法确定用户主目录".into()));
+    }
+    archive_path.parent().map(|parent| parent.join(&path))
+        .ok_or_else(|| ArchiveError::Message(format!("请使用完整目标路径：{input}")))
+}
+
+fn single_root_directory(entries: &[ArchiveEntry]) -> Option<String> {
+    let mut root: Option<String> = None;
+    for entry in entries {
+        let normalized = entry.path.replace('\\', "/");
+        let mut components = normalized.split('/').filter(|component| !component.is_empty());
+        let first = components.next()?;
+        if root.as_deref().is_some_and(|name| name != first) {
+            return None;
+        }
+        if components.next().is_none() && !entry.is_dir {
+            return None;
+        }
+        root = Some(first.into());
+    }
+    root
+}
+
+fn archive_folder_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let lower = name.to_lowercase();
+    for suffix in [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".tbz", ".txz", ".tzst"] {
+        if lower.ends_with(suffix) && name.len() > suffix.len() {
+            return name[..name.len() - suffix.len()].into();
+        }
+    }
+    Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+pub fn extract_archive(
+    path: PathBuf,
+    destination: PathBuf,
+    smart_extract: bool,
+    entry_ids: Option<Vec<String>>,
+    password: Option<&str>,
+    conflict_policy: ConflictPolicy,
+    directory_policy: DirectoryPolicy,
+    cancelled: Arc<AtomicBool>,
+    channel: Channel<ExtractProgress>,
+) -> Result<ExtractSummary, ArchiveError> {
+    let mut destination = resolve_destination(&destination.to_string_lossy(), &path)?;
+    let format = detect_format(&path)?;
+    let info = open_archive(path.clone(), password)?;
+    let creates_archive_folder = smart_extract && single_root_directory(&info.entries).is_none();
+    if creates_archive_folder {
+        let folder_name = archive_folder_name(&path);
+        if folder_name.is_empty() {
+            return Err(ArchiveError::Message("无法根据压缩包名称创建目标文件夹".into()));
+        }
+        destination = destination.join(folder_name);
+        if destination.exists() {
+            match directory_policy {
+                DirectoryPolicy::Prompt => {
+                    return Err(ArchiveError::DestinationExists(destination.to_string_lossy().into_owned()));
+                }
+                DirectoryPolicy::Copy => destination = available_path(destination),
+                DirectoryPolicy::Overwrite => {}
+            }
+        }
+    }
+    let conflict_policy = if creates_archive_folder && matches!(directory_policy, DirectoryPolicy::Overwrite) {
+        ConflictPolicy::Overwrite
+    } else {
+        conflict_policy
+    };
+    let selected: Option<HashSet<String>> = entry_ids.map(|ids| ids.into_iter().collect());
+    let included = |id: &str| selected.as_ref().is_none_or(|ids| ids.contains(id));
+    let selected_entries: Vec<&ArchiveEntry> = info.entries.iter().filter(|entry| included(&entry.id)).collect();
+    let total_bytes = selected_entries.iter().filter(|entry| !entry.is_dir).map(|entry| entry.size).sum();
+    let total_files = selected_entries.iter().filter(|entry| !entry.is_dir).count();
+    fs::create_dir_all(&destination).map_err(|error| {
+        ArchiveError::Message(format!("无法创建目标文件夹“{}”：{error}", destination.to_string_lossy()))
+    })?;
+    if fs::symlink_metadata(&destination)?.file_type().is_symlink() {
+        return Err(ArchiveError::UnsafePath(destination.to_string_lossy().into_owned()));
+    }
+    let destination = fs::canonicalize(&destination).map_err(|error| {
+        ArchiveError::Message(format!("无法访问目标文件夹“{}”：{error}", destination.to_string_lossy()))
+    })?;
+    let mut reporter = ProgressReporter::new(channel, total_bytes, total_files);
+    let mut summary = ExtractSummary {
+        destination: destination.to_string_lossy().into_owned(),
+        extracted_files: 0,
+        skipped_files: 0,
+        processed_bytes: 0,
+    };
+
+    match format {
+        Format::Zip => extract_zip(&path, &destination, &selected, password, conflict_policy, &cancelled, &mut reporter, &mut summary)?,
+        Format::SevenZ => extract_seven_z(&path, &destination, &selected, password, conflict_policy, &cancelled, &mut reporter, &mut summary)?,
+        value if value.is_tar() => extract_tar(&path, value, &destination, &selected, conflict_policy, &cancelled, &mut reporter, &mut summary)?,
+        value if value.is_single() => {
+            check_cancelled(&cancelled)?;
+            let entry = single_entry(&path);
+            reporter.start_file(&entry.name);
+            let mut reader = compressed_reader(&path, value)?;
+            write_stream(&mut reader, &destination, Path::new(&entry.path), 0, conflict_policy, &cancelled, &mut reporter, &mut summary)?;
+        }
+        _ => unreachable!(),
+    }
+    reporter.emit("finished", true);
+    summary.processed_bytes = reporter.processed_bytes;
+    Ok(summary)
+}
+
+pub fn preview_archive_entry(
+    path: PathBuf,
+    entry_id: &str,
+    password: Option<&str>,
+) -> Result<(PathBuf, PathBuf), ArchiveError> {
+    let info = open_archive(path.clone(), password)?;
+    let entry = info.entries.iter().find(|entry| entry.id == entry_id)
+        .ok_or_else(|| ArchiveError::Message("压缩包中找不到要打开的文件".into()))?;
+    if entry.is_dir {
+        return Err(ArchiveError::Message("文件夹不能直接打开，请进入文件夹选择文件".into()));
+    }
+    let relative = safe_relative(&entry.path)?;
+    let unique = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|error| ArchiveError::Message(format!("无法创建预览目录：{error}")))?
+        .as_nanos();
+    let preview_directory = std::env::temp_dir()
+        .join("AZip")
+        .join("Previews")
+        .join(format!("{}-{unique}", std::process::id()));
+    let summary = match extract_archive(
+        path,
+        preview_directory.clone(),
+        false,
+        Some(vec![entry.id.clone()]),
+        password,
+        ConflictPolicy::Overwrite,
+        DirectoryPolicy::Prompt,
+        Arc::new(AtomicBool::new(false)),
+        Channel::new(|_| Ok(())),
+    ) {
+        Ok(summary) => summary,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&preview_directory);
+            return Err(error);
+        }
+    };
+    let output = PathBuf::from(summary.destination).join(relative);
+    if !output.is_file() {
+        let _ = fs::remove_dir_all(&preview_directory);
+        return Err(ArchiveError::Message("文件预览失败，未生成可打开的文件".into()));
+    }
+    Ok((output, preview_directory))
+}
+
+fn extract_zip(
+    path: &Path,
+    destination: &Path,
+    selected: &Option<HashSet<String>>,
+    password: Option<&str>,
+    policy: ConflictPolicy,
+    cancelled: &AtomicBool,
+    reporter: &mut ProgressReporter,
+    summary: &mut ExtractSummary,
+) -> Result<(), ArchiveError> {
+    let mut archive = ZipArchive::new(BufReader::new(File::open(path)?))?;
+    for index in 0..archive.len() {
+        check_cancelled(cancelled)?;
+        let id = index.to_string();
+        if selected.as_ref().is_some_and(|ids| !ids.contains(&id)) {
+            continue;
+        }
+        let metadata = archive.by_index_raw(index)?;
+        let name = metadata.name()?.replace('\\', "/");
+        if is_macos_metadata_path(&name) {
+            continue;
+        }
+        let is_dir = metadata.is_dir();
+        let is_symlink = metadata.is_symlink();
+        let encrypted = metadata.encrypted();
+        let size = metadata.size();
+        drop(metadata);
+        let relative = safe_relative(&name)?;
+        if is_dir {
+            create_secure_dir(destination, &relative)?;
+            continue;
+        }
+        if is_symlink {
+            summary.skipped_files += 1;
+            reporter.skip_file(size);
+            continue;
+        }
+        if encrypted && password.is_none() {
+            return Err(ArchiveError::PasswordRequired);
+        }
+        reporter.start_file(&name);
+        let mut input = if encrypted {
+            archive.by_index_decrypt(index, password.unwrap_or("").as_bytes()).map_err(map_zip_password)?
+        } else {
+            archive.by_index(index)?
+        };
+        write_stream(&mut input, destination, &relative, size, policy, cancelled, reporter, summary)?;
+    }
+    Ok(())
+}
+
+fn map_zip_password(error: zip::result::ZipError) -> ArchiveError {
+    let detail = error.to_string().to_lowercase();
+    if detail.contains("password") {
+        ArchiveError::InvalidPassword
+    } else {
+        ArchiveError::Zip(error)
+    }
+}
+
+fn extract_seven_z(
+    path: &Path,
+    destination: &Path,
+    selected: &Option<HashSet<String>>,
+    password: Option<&str>,
+    policy: ConflictPolicy,
+    cancelled: &AtomicBool,
+    reporter: &mut ProgressReporter,
+    summary: &mut ExtractSummary,
+) -> Result<(), ArchiveError> {
+    let mut reader = seven_reader(path, password)?;
+    let mut index = 0_usize;
+    let mut inner_error: Option<String> = None;
+    let result = reader.for_each_entries(|entry, input| {
+        let current = index;
+        index += 1;
+        let operation = (|| -> Result<bool, ArchiveError> {
+            check_cancelled(cancelled)?;
+            let id = current.to_string();
+            if selected.as_ref().is_some_and(|ids| !ids.contains(&id)) {
+                return Ok(true);
+            }
+            if is_macos_metadata_path(&entry.name) {
+                return Ok(true);
+            }
+            let relative = safe_relative(&entry.name)?;
+            if entry.is_directory {
+                create_secure_dir(destination, &relative)?;
+                return Ok(true);
+            }
+            reporter.start_file(&entry.name);
+            write_stream(input, destination, &relative, entry.size, policy, cancelled, reporter, summary)?;
+            Ok(true)
+        })();
+        match operation {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                inner_error = Some(error.to_string());
+                Err(sevenz_rust2::Error::from(io::Error::other(error.to_string())))
+            }
+        }
+    });
+    check_cancelled(cancelled)?;
+    if let Some(error) = inner_error {
+        if error.starts_with("PASSWORD_REQUIRED") {
+            return Err(ArchiveError::PasswordRequired);
+        }
+        if error.starts_with("INVALID_PASSWORD") {
+            return Err(ArchiveError::InvalidPassword);
+        }
+        return Err(ArchiveError::Message(error));
+    }
+    result.map_err(|error| {
+        if password.is_some() { ArchiveError::InvalidPassword } else { ArchiveError::Message(error.to_string()) }
+    })
+}
+
+fn extract_tar(
+    path: &Path,
+    format: Format,
+    destination: &Path,
+    selected: &Option<HashSet<String>>,
+    policy: ConflictPolicy,
+    cancelled: &AtomicBool,
+    reporter: &mut ProgressReporter,
+    summary: &mut ExtractSummary,
+) -> Result<(), ArchiveError> {
+    let mut archive = tar::Archive::new(compressed_reader(path, format)?);
+    for (index, item) in archive.entries()?.enumerate() {
+        check_cancelled(cancelled)?;
+        let mut entry = item?;
+        let id = index.to_string();
+        if selected.as_ref().is_some_and(|ids| !ids.contains(&id)) {
+            continue;
+        }
+        let name = entry.path()?.to_string_lossy().replace('\\', "/");
+        if is_macos_metadata_path(&name) {
+            continue;
+        }
+        let relative = safe_relative(&name)?;
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            create_secure_dir(destination, &relative)?;
+            continue;
+        }
+        if kind.is_symlink() || kind.is_hard_link() || !kind.is_file() {
+            summary.skipped_files += 1;
+            reporter.skip_file(entry.size());
+            continue;
+        }
+        let size = entry.size();
+        reporter.start_file(&name);
+        write_stream(&mut entry, destination, &relative, size, policy, cancelled, reporter, summary)?;
+    }
+    Ok(())
+}
+
+fn check_cancelled(cancelled: &AtomicBool) -> Result<(), ArchiveError> {
+    if cancelled.load(Ordering::Relaxed) { Err(ArchiveError::Cancelled) } else { Ok(()) }
+}
+
+fn safe_relative(name: &str) -> Result<PathBuf, ArchiveError> {
+    let normalized = name.replace('\\', "/");
+    let path = Path::new(&normalized);
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(value) if !value.is_empty() => result.push(value),
+            Component::CurDir => {}
+            _ => return Err(ArchiveError::UnsafePath(name.into())),
+        }
+    }
+    if result.as_os_str().is_empty() {
+        return Err(ArchiveError::UnsafePath(name.into()));
+    }
+    Ok(result)
+}
+
+fn ensure_safe_components(destination: &Path, relative: &Path) -> Result<(), ArchiveError> {
+    let mut current = destination.to_path_buf();
+    for component in relative.components() {
+        current.push(component.as_os_str());
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(ArchiveError::UnsafePath(current.to_string_lossy().into_owned()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn create_secure_dir(destination: &Path, relative: &Path) -> Result<PathBuf, ArchiveError> {
+    ensure_safe_components(destination, relative)?;
+    let output = destination.join(relative);
+    fs::create_dir_all(&output)?;
+    Ok(output)
+}
+
+fn available_path(path: PathBuf) -> PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = path.extension().map(|value| format!(".{}", value.to_string_lossy())).unwrap_or_default();
+    for index in 2..100_000 {
+        let candidate = parent.join(format!("{stem} ({index}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path
+}
+
+fn write_stream(
+    input: &mut dyn Read,
+    destination: &Path,
+    relative: &Path,
+    size: u64,
+    policy: ConflictPolicy,
+    cancelled: &AtomicBool,
+    reporter: &mut ProgressReporter,
+    summary: &mut ExtractSummary,
+) -> Result<(), ArchiveError> {
+    ensure_safe_components(destination, relative)?;
+    let original = destination.join(relative);
+    if original.exists() && matches!(policy, ConflictPolicy::Skip) {
+        summary.skipped_files += 1;
+        reporter.skip_file(size);
+        return Ok(());
+    }
+    let output = if matches!(policy, ConflictPolicy::Rename) { available_path(original) } else { original };
+    if let Some(parent) = output.parent() {
+        let parent_relative = parent.strip_prefix(destination).map_err(|_| ArchiveError::UnsafePath(relative.to_string_lossy().into_owned()))?;
+        create_secure_dir(destination, parent_relative)?;
+    }
+    if output.is_dir() {
+        return Err(ArchiveError::Message(format!("目标位置已有同名文件夹：{}", output.to_string_lossy())));
+    }
+    let file_name = output.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = output.parent().unwrap_or(destination).join(format!(".{file_name}.azip-{}-part", std::process::id()));
+    let operation = (|| -> Result<(), ArchiveError> {
+        let mut writer = File::create(&temporary).map_err(|error| {
+            ArchiveError::Message(format!("无法写入目标文件“{}”：{error}", output.to_string_lossy()))
+        })?;
+        let mut buffer = vec![0_u8; COPY_BUFFER_SIZE];
+        loop {
+            check_cancelled(cancelled)?;
+            let count = input.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            writer.write_all(&buffer[..count])?;
+            reporter.advance(count);
+        }
+        writer.flush()?;
+        drop(writer);
+        if output.exists() && matches!(policy, ConflictPolicy::Overwrite) {
+            fs::remove_file(&output)?;
+        }
+        fs::rename(&temporary, &output)?;
+        summary.extracted_files += 1;
+        reporter.finish_file();
+        Ok(())
+    })();
+    if operation.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    operation
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let path = std::env::temp_dir().join(format!("azip-{name}-{}-{unique}", std::process::id()));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn join(&self, path: &str) -> PathBuf {
+            self.0.join(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn channel() -> Channel<ExtractProgress> {
+        Channel::new(|_| Ok(()))
+    }
+
+    fn create_zip(path: &Path) {
+        let mut writer = zip::ZipWriter::new(File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("docs/hello.txt", options).unwrap();
+        writer.write_all(b"hello from AZip").unwrap();
+        writer.start_file("root.txt", options).unwrap();
+        writer.write_all(b"root file").unwrap();
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn resolves_desktop_and_archive_relative_destinations() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(
+            resolve_destination("~/Desktop", Path::new("/tmp/sample.zip")).unwrap(),
+            home.join("Desktop"),
+        );
+        assert_eq!(
+            resolve_destination("Desktop", Path::new("/tmp/sample.zip")).unwrap(),
+            home.join("Desktop"),
+        );
+        assert_eq!(
+            resolve_destination("output", Path::new("/tmp/sample.zip")).unwrap(),
+            PathBuf::from("/tmp/output"),
+        );
+    }
+
+    #[test]
+    fn identifies_only_macos_metadata_directories() {
+        assert!(is_macos_metadata_path("__MACOSX/"));
+        assert!(is_macos_metadata_path("__MACOSX/docs/._hello.txt"));
+        assert!(is_macos_metadata_path("docs/__MACOSX/._hello.txt"));
+        assert!(is_macos_metadata_path("__MACOSX\\docs\\._hello.txt"));
+        assert!(!is_macos_metadata_path("docs/__MACOSX_notes/hello.txt"));
+        assert!(!is_macos_metadata_path("docs/hello.txt"));
+    }
+
+    #[test]
+    fn removes_macos_metadata_from_zip_without_changing_smart_destination() {
+        let root = TestDir::new("macos-metadata-zip");
+        let archive_path = root.join("sample.zip");
+        let mut writer = zip::ZipWriter::new(File::create(&archive_path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        writer.add_directory("__MACOSX/", options).unwrap();
+        writer.start_file("__MACOSX/docs/._hello.txt", options).unwrap();
+        writer.write_all(b"resource fork").unwrap();
+        writer.start_file("docs/hello.txt", options).unwrap();
+        writer.write_all(b"normal file").unwrap();
+        writer.start_file("docs/__MACOSX/._nested.txt", options).unwrap();
+        writer.write_all(b"nested resource fork").unwrap();
+        writer.start_file("docs/__MACOSX_notes/keep.txt", options).unwrap();
+        writer.write_all(b"keep").unwrap();
+        writer.finish().unwrap();
+
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        assert_eq!(info.entries.len(), 2);
+        assert!(info.entries.iter().all(|entry| !is_macos_metadata_path(&entry.path)));
+        let output = root.join("output");
+        let summary = extract_archive(
+            archive_path, output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(summary.extracted_files, 2);
+        assert_eq!(PathBuf::from(&summary.destination), fs::canonicalize(&output).unwrap());
+        assert_eq!(fs::read_to_string(output.join("docs/hello.txt")).unwrap(), "normal file");
+        assert_eq!(fs::read_to_string(output.join("docs/__MACOSX_notes/keep.txt")).unwrap(), "keep");
+        assert!(!output.join("__MACOSX").exists());
+        assert!(!output.join("docs/__MACOSX").exists());
+        assert!(!output.join("sample").exists());
+    }
+
+    #[test]
+    fn rejects_unsafe_paths() {
+        assert!(safe_relative("../escape.txt").is_err());
+        assert!(safe_relative("/absolute.txt").is_err());
+        assert!(safe_relative("folder/../../escape.txt").is_err());
+        assert_eq!(safe_relative("folder/file.txt").unwrap(), PathBuf::from("folder/file.txt"));
+        assert_eq!(safe_relative("folder\\file.txt").unwrap(), PathBuf::from("folder/file.txt"));
+    }
+
+    #[test]
+    fn chooses_non_conflicting_name() {
+        let root = TestDir::new("rename");
+        let original = root.join("report.txt");
+        File::create(&original).unwrap();
+        assert_eq!(available_path(original), root.join("report (2).txt"));
+    }
+
+    #[test]
+    fn extracts_selected_zip_entry_and_renames_on_conflict() {
+        let root = TestDir::new("zip-select");
+        let archive_path = root.join("sample.zip");
+        create_zip(&archive_path);
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        assert_eq!(info.entries.len(), 2);
+        assert!(!info.used_password);
+        assert!(info.entries.iter().all(|entry| !entry.encrypted));
+        let selected = info.entries.iter().find(|entry| entry.path == "docs/hello.txt").unwrap();
+        let output = root.join("output");
+        let summary = extract_archive(
+            archive_path.clone(), output.clone(), false, Some(vec![selected.id.clone()]), None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(summary.extracted_files, 1);
+        assert_eq!(fs::read_to_string(output.join("docs/hello.txt")).unwrap(), "hello from AZip");
+        assert!(!output.join("root.txt").exists());
+        extract_archive(
+            archive_path, output.clone(), false, Some(vec![selected.id.clone()]), None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(fs::read_to_string(output.join("docs/hello (2).txt")).unwrap(), "hello from AZip");
+        assert_eq!(fs::read_to_string(output.join("docs/hello.txt")).unwrap(), "hello from AZip");
+    }
+
+    #[test]
+    fn smart_extract_creates_archive_folder_for_multiple_roots() {
+        let root = TestDir::new("smart-multiple-roots");
+        let archive_path = root.join("sample.zip");
+        create_zip(&archive_path);
+        let output = root.join("output");
+        let summary = extract_archive(
+            archive_path, output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(summary.extracted_files, 2);
+        assert_eq!(fs::read_to_string(output.join("sample/docs/hello.txt")).unwrap(), "hello from AZip");
+        assert_eq!(fs::read_to_string(output.join("sample/root.txt")).unwrap(), "root file");
+        assert!(!output.join("root.txt").exists());
+    }
+
+    #[test]
+    fn previews_only_the_selected_file() {
+        let root = TestDir::new("single-file-preview");
+        let archive_path = root.join("sample.zip");
+        create_zip(&archive_path);
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        let selected = info.entries.iter().find(|entry| entry.path == "docs/hello.txt").unwrap();
+        let (preview, preview_directory) = preview_archive_entry(archive_path, &selected.id, None).unwrap();
+        assert_eq!(fs::read_to_string(&preview).unwrap(), "hello from AZip");
+        assert_eq!(preview, fs::canonicalize(&preview_directory).unwrap().join("docs/hello.txt"));
+        assert!(!preview_directory.join("root.txt").exists());
+        fs::remove_dir_all(preview_directory).unwrap();
+    }
+
+    #[test]
+    fn prompts_overwrites_and_copies_existing_smart_destination() {
+        let root = TestDir::new("directory-conflict");
+        let archive_path = root.join("sample.zip");
+        create_zip(&archive_path);
+        let output = root.join("output");
+        let existing = output.join("sample");
+        fs::create_dir_all(&existing).unwrap();
+        fs::write(existing.join("root.txt"), "original").unwrap();
+        fs::write(existing.join("keep.txt"), "keep").unwrap();
+
+        let error = extract_archive(
+            archive_path.clone(), output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap_err();
+        assert!(matches!(error, ArchiveError::DestinationExists(_)));
+        assert_eq!(fs::read_to_string(existing.join("root.txt")).unwrap(), "original");
+        assert!(!existing.join("docs/hello.txt").exists());
+
+        let copy = extract_archive(
+            archive_path.clone(), output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Copy, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(PathBuf::from(&copy.destination), fs::canonicalize(output.join("sample (2)")).unwrap());
+        assert_eq!(fs::read_to_string(output.join("sample (2)/root.txt")).unwrap(), "root file");
+        assert_eq!(fs::read_to_string(existing.join("root.txt")).unwrap(), "original");
+
+        extract_archive(
+            archive_path, output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Overwrite, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(fs::read_to_string(existing.join("root.txt")).unwrap(), "root file");
+        assert_eq!(fs::read_to_string(existing.join("docs/hello.txt")).unwrap(), "hello from AZip");
+        assert_eq!(fs::read_to_string(existing.join("keep.txt")).unwrap(), "keep");
+    }
+
+    #[test]
+    fn reads_and_extracts_password_zip() {
+        if !std::process::Command::new("zip").arg("-h").status().is_ok() {
+            return;
+        }
+        let root = TestDir::new("zip-password");
+        fs::write(root.join("secret.txt"), "classified").unwrap();
+        let status = std::process::Command::new("zip")
+            .current_dir(&root.0)
+            .args(["-q", "-P", "secret", "protected.zip", "secret.txt"])
+            .status().unwrap();
+        assert!(status.success());
+        let archive_path = root.join("protected.zip");
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        assert!(info.entries[0].encrypted);
+        let output = root.join("output");
+        let wrong = extract_archive(
+            archive_path.clone(), root.join("wrong"), false, None, Some("wrong"),
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        );
+        assert!(wrong.is_err());
+        extract_archive(
+            archive_path.clone(), output.clone(), false, None, Some("secret"),
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(fs::read_to_string(output.join("secret.txt")).unwrap(), "classified");
+        let (preview, preview_directory) = preview_archive_entry(archive_path, &info.entries[0].id, Some("secret")).unwrap();
+        assert_eq!(fs::read_to_string(preview).unwrap(), "classified");
+        fs::remove_dir_all(preview_directory).unwrap();
+    }
+
+    #[test]
+    fn reads_and_extracts_encrypted_seven_z() {
+        let root = TestDir::new("seven-z");
+        fs::write(root.join("secret.txt"), "seven z secret").unwrap();
+        let archive_path = root.join("protected.7z");
+        sevenz_rust2::compress_to_path_encrypted(
+            root.join("secret.txt"), &archive_path, Password::from("secret"),
+        ).unwrap();
+        assert!(open_archive(archive_path.clone(), None).is_err());
+        let info = open_archive(archive_path.clone(), Some("secret")).unwrap();
+        assert!(info.entries.iter().any(|entry| entry.encrypted));
+        let output = root.join("output");
+        extract_archive(
+            archive_path, output.clone(), false, None, Some("secret"),
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(fs::read_to_string(output.join("secret.txt")).unwrap(), "seven z secret");
+    }
+
+    #[test]
+    fn removes_macos_metadata_from_seven_z() {
+        let root = TestDir::new("macos-metadata-seven-z");
+        let source = root.join("source");
+        fs::create_dir_all(source.join("docs")).unwrap();
+        fs::create_dir_all(source.join("__MACOSX/docs")).unwrap();
+        fs::write(source.join("docs/hello.txt"), "normal seven z file").unwrap();
+        fs::write(source.join("__MACOSX/docs/._hello.txt"), "resource fork").unwrap();
+        let archive_path = root.join("sample.7z");
+        sevenz_rust2::compress_to_path(&source, &archive_path).unwrap();
+
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        assert!(info.entries.iter().any(|entry| entry.path.ends_with("docs/hello.txt")));
+        assert!(info.entries.iter().all(|entry| !is_macos_metadata_path(&entry.path)));
+        let output = root.join("output");
+        extract_archive(
+            archive_path, output.clone(), false, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(fs::read_to_string(output.join("docs/hello.txt")).unwrap(), "normal seven z file");
+        assert!(!output.join("__MACOSX").exists());
+    }
+
+    #[test]
+    fn extracts_selected_tar_entry() {
+        let root = TestDir::new("tar");
+        let archive_path = root.join("sample.tar");
+        let mut writer = tar::Builder::new(File::create(&archive_path).unwrap());
+        let mut header = tar::Header::new_gnu();
+        header.set_path("folder/item.txt").unwrap();
+        header.set_size(7);
+        header.set_mode(0o644);
+        header.set_cksum();
+        writer.append(&header, &b"tarball"[..]).unwrap();
+        header.set_path("__MACOSX/folder/._item.txt").unwrap();
+        header.set_size(4);
+        header.set_cksum();
+        writer.append(&header, &b"junk"[..]).unwrap();
+        writer.finish().unwrap();
+        let info = open_archive(archive_path.clone(), None).unwrap();
+        let output = root.join("output");
+        extract_archive(
+            archive_path, output.clone(), true, None, None,
+            ConflictPolicy::Rename, DirectoryPolicy::Prompt, Arc::new(AtomicBool::new(false)), channel(),
+        ).unwrap();
+        assert_eq!(info.entries.len(), 1);
+        assert_eq!(fs::read_to_string(output.join("folder/item.txt")).unwrap(), "tarball");
+        assert!(!output.join("__MACOSX").exists());
+    }
+}
