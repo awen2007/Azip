@@ -19,6 +19,7 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+url = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 zip = { version = "9.9", default-features = false, features = ["aes-crypto", "deflate64", "deflate", "bzip2", "zstd", "lzma", "xz", "ppmd"] }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "util", "compress", "bzip2", "ppmd", "deflate", "brotli", "lz4", "zstd"] }
@@ -33,6 +34,9 @@ unrar-rs = { version = "=0.16.11", default-features = false, features = ["crypto
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri-plugin-single-instance = "2"
 
 [profile.dev]
 incremental = true

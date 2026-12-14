@@ -234,7 +234,7 @@ export default function SettingsDialog({ onClose }: Props) {
 
           <section className="settings-section">
             <h3><FileArchive size={15} /> 文件关联</h3>
-            <p className="settings-hint association-intro">选择由 AZip 双击打开的格式。勾选后需点击“应用关联设置”，取消勾选会优先恢复之前的默认应用；macOS 可能要求逐个确认更改。</p>
+            <p className="settings-hint association-intro">选择由 AZip 双击打开的格式。勾选后需点击“应用关联设置”，取消勾选会优先恢复之前的默认应用；系统可能要求确认更改。</p>
             {associationCatalog?.supported === false ? (
               <p className="settings-hint">当前平台的文件关联管理尚未支持。</p>
             ) : (
@@ -279,12 +279,12 @@ export default function SettingsDialog({ onClose }: Props) {
                   </button>
                 </div>
                 {associationNotice && <div className="association-notice" role="status">{associationNotice}</div>}
-                <p className="settings-hint">每个格式下方显示当前默认应用。.001 关联仅用于 ZIP/7Z 第一卷，其他 .001 文件会提示无法识别。若某格式从未记录过其他默认应用，取消关联后可能仍显示 AZip。</p>
+                <p className="settings-hint">每个格式下方显示当前默认应用。Linux 的 .001 使用 ZIP/7Z 分卷专用类型；macOS 会关联所有 .001，其他文件会提示无法识别。若某格式从未记录过其他默认应用，取消关联后可能仍显示 AZip。</p>
               </>
             )}
           </section>
 
-          <section className="settings-section">
+          {finderStatus?.supported && <section className="settings-section">
             <h3><Wrench size={15} /> Finder 右键菜单</h3>
             <div className="finder-status-row">
               <span className={`settings-status ${finder.tone}`}>
@@ -305,7 +305,7 @@ export default function SettingsDialog({ onClose }: Props) {
               <button className="button secondary" onClick={() => void openFinderExtensionSettings().catch((reason) => setError(cleanError(reason)))} disabled={!finderStatus?.supported}>系统设置</button>
             </div>
             <p className="settings-hint">若显示“已停用”，请在“系统设置 → 通用 → 登录项与扩展 → 文件提供程序”中启用 AZip Finder。</p>
-          </section>
+          </section>}
           {error && <div className="inline-error" role="alert">{error}</div>}
         </div>
         <footer className="dialog-footer"><button className="button secondary" onClick={onClose}>完成</button></footer>

@@ -12,7 +12,7 @@ use std::{
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::ipc::Channel;
+use crate::progress::ProgressChannel;
 use unrar_rs::{RarArchive, RarError};
 use zip::ZipArchive;
 
@@ -687,7 +687,7 @@ fn is_macos_metadata_path(name: &str) -> bool {
 }
 
 struct ProgressReporter {
-    channel: Channel<ExtractProgress>,
+    channel: ProgressChannel<ExtractProgress>,
     processed_bytes: u64,
     total_bytes: u64,
     completed_files: usize,
@@ -697,7 +697,7 @@ struct ProgressReporter {
 }
 
 impl ProgressReporter {
-    fn new(channel: Channel<ExtractProgress>, total_bytes: u64, total_files: usize) -> Self {
+    fn new(channel: ProgressChannel<ExtractProgress>, total_bytes: u64, total_files: usize) -> Self {
         let mut reporter = Self {
             channel,
             processed_bytes: 0,
@@ -764,7 +764,7 @@ fn resolve_destination(destination: &str, archive_path: &Path) -> Result<PathBuf
         return Err(ArchiveError::Message("请选择解压位置".into()));
     }
     if input.starts_with("file://") {
-        return tauri::Url::parse(input)
+        return url::Url::parse(input)
             .ok()
             .and_then(|url| url.to_file_path().ok())
             .ok_or_else(|| ArchiveError::Message(format!("无法识别目标路径：{input}")));
@@ -858,7 +858,7 @@ pub fn extract_archive(
     conflict_policy: ConflictPolicy,
     directory_policy: DirectoryPolicy,
     cancelled: Arc<AtomicBool>,
-    channel: Channel<ExtractProgress>,
+    channel: ProgressChannel<ExtractProgress>,
 ) -> Result<ExtractSummary, ArchiveError> {
     let mut destination = resolve_destination(&destination.to_string_lossy(), &path)?;
     let info = open_archive(path.clone(), password)?;
@@ -1049,7 +1049,7 @@ pub fn preview_archive_entry(
         ConflictPolicy::Overwrite,
         DirectoryPolicy::Prompt,
         Arc::new(AtomicBool::new(false)),
-        Channel::new(|_| Ok(())),
+        ProgressChannel::new(|_| Ok(())),
     ) {
         Ok(summary) => summary,
         Err(error) => {
@@ -1556,8 +1556,8 @@ mod tests {
         }
     }
 
-    fn channel() -> Channel<ExtractProgress> {
-        Channel::new(|_| Ok(()))
+    fn channel() -> ProgressChannel<ExtractProgress> {
+        ProgressChannel::new(|_| Ok(()))
     }
 
     fn create_zip(path: &Path) {
@@ -2131,9 +2131,14 @@ mod tests {
     // See tests/fixtures/rar/LICENSE.cc0. Encrypted and metadata fixtures were
     // generated from AZip-owned text inputs with the official RARLAB 7.23 tool.
     fn rar_fixture(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/rar")
-            .join(name)
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fixtures = manifest.join("tests/fixtures/rar");
+        let fixtures = if fixtures.is_dir() {
+            fixtures
+        } else {
+            manifest.join("../src-tauri/tests/fixtures/rar")
+        };
+        fixtures.join(name)
     }
 
     #[test]

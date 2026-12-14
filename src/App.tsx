@@ -622,7 +622,7 @@ export default function App() {
             </div>
             <footer className="statusbar">
               <div>{selected.size > 0 ? <><strong>已选择 {selectedEntries.filter((entry) => !entry.isDir).length} 个文件</strong><span>{formatBytes(selectedSize)}</span><button onClick={() => setExtractVisible(true)}>解压所选</button></> : <span>{rows.length} 个项目</span>}</div>
-              <div><span>{archive.format} · {formatBytes(archive.compressedSize)}</span><button className="icon-button" onClick={() => showInFinder(archive.path)} title="在 Finder 中显示压缩包"><FolderOpen size={15} /></button></div>
+              <div><span>{archive.format} · {formatBytes(archive.compressedSize)}</span><button className="icon-button" onClick={() => showInFinder(archive.path)} title="在文件管理器中显示压缩包"><FolderOpen size={15} /></button></div>
             </footer>
           </section>
         </main>

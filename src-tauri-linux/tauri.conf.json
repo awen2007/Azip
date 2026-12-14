@@ -1,0 +1,63 @@
+{
+  "package": {
+    "productName": "AZip",
+    "version": "0.2.12"
+  },
+  "build": {
+    "distDir": "../dist",
+    "devPath": "http://localhost:1420"
+  },
+  "tauri": {
+    "windows": [
+      {
+        "title": "AZip",
+        "width": 1120,
+        "height": 740,
+        "minWidth": 820,
+        "minHeight": 540,
+        "center": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "fileDropEnabled": true
+      }
+    ],
+    "allowlist": {
+      "all": false,
+      "dialog": { "all": true },
+      "window": { "all": true },
+      "app": { "all": true }
+    },
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https:"
+    },
+    "bundle": {
+      "active": true,
+      "targets": ["deb"],
+      "identifier": "app.azip.desktop",
+      "category": "Utility",
+      "shortDescription": "安全、轻巧的压缩与解压工具",
+      "longDescription": "浏览、压缩和解压 ZIP、7Z、RAR、TAR 等格式，支持密码、分卷、选择性解压和文件预览。",
+      "icon": [
+        "../src-tauri/icons/32x32.png",
+        "../src-tauri/icons/128x128.png",
+        "../src-tauri/icons/128x128@2x.png",
+        "../src-tauri/icons/icon.icns",
+        "../src-tauri/icons/icon.ico"
+      ],
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.0-37",
+          "libgtk-3-0",
+          "librsvg2-2",
+          "xdg-utils",
+          "shared-mime-info"
+        ],
+        "desktopTemplate": "../linux/AZip.desktop",
+        "files": {
+          "/usr/share/mime/packages/AZip.xml": "../linux/AZip.xml",
+          "/usr/share/doc/azip/licenses/unrar-rs.txt": "../src-tauri/licenses/unrar-rs.txt"
+        }
+      }
+    }
+  }
+}

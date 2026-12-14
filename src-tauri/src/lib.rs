@@ -1,11 +1,13 @@
 mod archive;
 mod compress;
 mod file_associations;
+mod progress;
 
 use archive::{ArchiveInfo, ConflictPolicy, DirectoryPolicy, ExtractProgress, ExtractSummary};
 use compress::{CompressProgress, CompressSummary, CompressionFormat};
+use progress::ProgressChannel;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}};
+use std::{collections::HashMap, ffi::OsString, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}};
 use tauri::{ipc::Channel, Emitter, Manager};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +35,36 @@ struct AppState {
     opened_archives: Mutex<Vec<String>>,
     finder_requests: Mutex<Vec<FinderRequest>>,
     preview_directories: Mutex<Vec<PathBuf>>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn opened_paths_from_arguments<I, S>(arguments: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    arguments.into_iter().skip(1).filter_map(|argument| {
+        let argument = argument.into();
+        if argument.to_string_lossy().starts_with('-') {
+            return None;
+        }
+        let path = PathBuf::from(argument);
+        if path.is_absolute() && path.is_file() {
+            Some(path.to_string_lossy().into_owned())
+        } else {
+            None
+        }
+    }).collect()
+}
+
+fn queue_opened_archives(app: &tauri::AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    if let Ok(mut opened) = app.state::<AppState>().opened_archives.lock() {
+        opened.extend(paths.clone());
+    }
+    let _ = app.emit("azip:opened", paths);
 }
 
 fn read_finder_request(url: &tauri::Url) -> Option<FinderRequest> {
@@ -83,6 +115,9 @@ async fn extract_archive(
     state: tauri::State<'_, AppState>,
     on_progress: Channel<ExtractProgress>,
 ) -> Result<ExtractSummary, String> {
+    let on_progress = ProgressChannel::new(move |progress| {
+        on_progress.send(progress).map_err(|error| error.to_string())
+    });
     let cancelled = Arc::new(AtomicBool::new(false));
     state.tasks.lock().map_err(|_| "任务状态不可用".to_string())?
         .insert(task_id.clone(), Arc::clone(&cancelled));
@@ -115,6 +150,9 @@ async fn compress_paths(
     volume_size: Option<u64>,
     on_progress: Channel<CompressProgress>,
 ) -> Result<CompressSummary, String> {
+    let on_progress = ProgressChannel::new(move |progress| {
+        on_progress.send(progress).map_err(|error| error.to_string())
+    });
     tokio::task::spawn_blocking(move || {
         compress::compress_paths(
             paths.into_iter().map(PathBuf::from).collect(),
@@ -153,6 +191,33 @@ fn open_with_default_application(path: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn show_in_linux_file_manager(path: &Path) -> Result<(), String> {
+    if path.is_file() {
+        if let Ok(url) = tauri::Url::from_file_path(path) {
+            let status = std::process::Command::new("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--reply-timeout=2000",
+                    "--dest=org.freedesktop.FileManager1",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1.ShowItems",
+                ])
+                .arg(format!("array:string:{url}"))
+                .arg("string:")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            if status.is_ok_and(|status| status.success()) {
+                return Ok(());
+            }
+        }
+    }
+    let destination = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+    open_with_default_application(destination)
+}
+
 #[tauri::command]
 async fn open_archive_entry(
     path: String,
@@ -181,12 +246,15 @@ async fn open_archive_entry(
 
 #[tauri::command]
 fn show_in_finder(path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
     #[cfg(target_os = "macos")]
-    std::process::Command::new("open").arg("-R").arg(path).status()
+    std::process::Command::new("open").arg("-R").arg(&path).status()
         .map_err(|error| error.to_string())?;
-    #[cfg(not(target_os = "macos"))]
-    std::process::Command::new(if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" })
-        .arg(path).status().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    std::process::Command::new("explorer").arg(&path).status()
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "linux")]
+    show_in_linux_file_manager(&path)?;
     Ok(())
 }
 
@@ -386,11 +454,23 @@ fn open_finder_extension_settings() -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, _cwd| {
+        queue_opened_archives(app, opened_paths_from_arguments(arguments));
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
-        .setup(|_| {
+        .setup(|_app| {
             #[cfg(target_os = "macos")]
             std::thread::spawn(register_current_finder_extension);
+            #[cfg(target_os = "linux")]
+            queue_opened_archives(_app.handle(), opened_paths_from_arguments(std::env::args_os()));
             Ok(())
         })
         .manage(AppState::default())
@@ -410,12 +490,7 @@ pub fn run() {
                             paths.push(path.to_string_lossy().into_owned());
                         }
                     }
-                    if !paths.is_empty() {
-                        if let Ok(mut opened) = app.state::<AppState>().opened_archives.lock() {
-                            opened.extend(paths.clone());
-                        }
-                        let _ = app.emit("azip:opened", paths);
-                    }
+                    queue_opened_archives(app, paths);
                     if !requests.is_empty() {
                         if let Ok(mut pending) = app.state::<AppState>().finder_requests.lock() {
                             pending.extend(requests.clone());
@@ -437,4 +512,33 @@ pub fn run() {
                 _ => {}
             }
         });
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_only_real_absolute_files_from_desktop_arguments() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("azip-open-arguments-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let archive = directory.join("测试.zip");
+        std::fs::write(&archive, "test").unwrap();
+        let paths = opened_paths_from_arguments(vec![
+            OsString::from("azip"),
+            OsString::from("--no-startup-window"),
+            archive.clone().into_os_string(),
+            directory.clone().into_os_string(),
+            OsString::from("relative.zip"),
+        ]);
+        assert_eq!(paths, vec![archive.to_string_lossy()]);
+        let paths_from_strings = opened_paths_from_arguments(vec![
+            "azip".to_string(),
+            archive.to_string_lossy().into_owned(),
+        ]);
+        assert_eq!(paths_from_strings, vec![archive.to_string_lossy()]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

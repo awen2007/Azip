@@ -7,7 +7,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-use tauri::ipc::Channel;
+use crate::progress::ProgressChannel;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 const COPY_BUFFER_SIZE: usize = 128 * 1024;
@@ -69,7 +69,7 @@ struct SourceEntry {
 }
 
 struct Progress {
-    channel: Channel<CompressProgress>,
+    channel: ProgressChannel<CompressProgress>,
     current_file: String,
     processed_bytes: u64,
     total_bytes: u64,
@@ -78,7 +78,7 @@ struct Progress {
 }
 
 impl Progress {
-    fn new(channel: Channel<CompressProgress>, total_bytes: u64, total_files: usize) -> Self {
+    fn new(channel: ProgressChannel<CompressProgress>, total_bytes: u64, total_files: usize) -> Self {
         let mut progress = Self {
             channel,
             current_file: String::new(),
@@ -445,7 +445,7 @@ pub fn compress_paths(
     format: CompressionFormat,
     password: Option<&str>,
     volume_size: Option<u64>,
-    channel: Channel<CompressProgress>,
+    channel: ProgressChannel<CompressProgress>,
 ) -> Result<CompressSummary, CompressError> {
     if let Some(size) = volume_size {
         if matches!(format, CompressionFormat::TarGz) {
@@ -552,8 +552,8 @@ mod tests {
         }
     }
 
-    fn channel() -> Channel<CompressProgress> {
-        Channel::new(|_| Ok(()))
+    fn channel() -> ProgressChannel<CompressProgress> {
+        ProgressChannel::new(|_| Ok(()))
     }
 
     fn create_source(root: &TestDir) -> PathBuf {
@@ -628,7 +628,7 @@ mod tests {
             ConflictPolicy::Overwrite,
             DirectoryPolicy::Overwrite,
             Arc::new(AtomicBool::new(false)),
-            Channel::new(|_| Ok(())),
+            ProgressChannel::new(|_| Ok(())),
         )
         .unwrap();
         assert_eq!(
@@ -655,7 +655,7 @@ mod tests {
             ConflictPolicy::Overwrite,
             DirectoryPolicy::Overwrite,
             Arc::new(AtomicBool::new(false)),
-            Channel::new(|_| Ok(())),
+            ProgressChannel::new(|_| Ok(())),
         )
         .unwrap();
         assert_eq!(
@@ -785,7 +785,7 @@ mod tests {
             ConflictPolicy::Overwrite,
             DirectoryPolicy::Overwrite,
             Arc::new(AtomicBool::new(false)),
-            Channel::new(|_| Ok(())),
+            ProgressChannel::new(|_| Ok(())),
         )
         .unwrap();
         assert_eq!(

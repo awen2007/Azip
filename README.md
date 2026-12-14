@@ -1,6 +1,6 @@
 # AZip
 
-AZip 是一款简洁、注重安全的跨平台压缩与解压工具。当前优先提供 **macOS Apple Silicon** 版本，采用 Tauri 2、React 和 Rust 构建。
+AZip 是一款简洁、注重安全的跨平台压缩与解压工具。当前提供 **macOS Apple Silicon** 版本，并为 **银河麒麟桌面操作系统 V10 SP1（x86_64）** 提供原生构建流程。界面采用 React，核心采用 Rust；macOS 使用 Tauri 2，麒麟兼容版使用支持 WebKitGTK 4.0 的 Tauri 1。
 
 ## 主要功能
 
@@ -11,7 +11,7 @@ AZip 是一款简洁、注重安全的跨平台压缩与解压工具。当前优
 - **加密压缩包**：检测需要密码的压缩包，仅在必要时显示密码输入界面。
 - **智能解压**：当压缩包第一层包含多个文件或目录时，自动创建以压缩包名称命名的目录；第一层已是单独目录时不重复套目录。
 - **冲突处理**：目标已存在时提供覆盖、创建副本或取消等选择。
-- **快速预览**：可将压缩包内的单个文件交给 macOS 默认应用打开。
+- **快速预览**：可将压缩包内的单个文件交给系统默认应用打开。
 - **清理元数据**：自动忽略 Apple 系统产生的 `__MACOSX` 等无关元数据。
 - **Finder 右键菜单**：在 Finder 中直接压缩或解压文件。
 - **文件关联管理**：按格式设置默认打开应用，并可恢复关联前的默认应用。
@@ -21,13 +21,19 @@ AZip 是一款简洁、注重安全的跨平台压缩与解压工具。当前优
 
 当前版本：**0.2.12**
 
+### macOS
+
 1. 从 [GitHub Releases](https://github.com/awen2007/Azip/releases/latest) 下载最新的 `AZip-<版本>-arm64.dmg`。
 2. 打开 DMG，将 `AZip.app` 拖入“应用程序”目录。
 3. 推出 DMG 安装镜像，然后运行 AZip。
 
-> 当前安装包仅支持 Apple Silicon（ARM64）Mac，最低系统版本为 macOS 11。暂不提供 Intel、Windows 或 Linux 安装包。
+> macOS 安装包仅支持 Apple Silicon（ARM64）Mac，最低系统版本为 macOS 11。暂不提供 Intel 或 Windows 安装包。
 >
 > 当前版本使用临时签名，尚未进行 Apple Developer ID 签名与公证。如果 macOS 阻止首次启动，请在“应用程序”中右键 AZip 并选择“打开”，或在“系统设置 → 隐私与安全性”中查看系统提示。
+
+### 银河麒麟 Linux
+
+当前已加入银河麒麟 V10 SP1（x86_64）的桌面集成与 `.deb` 原生构建流程，但尚需目标机验证，暂未发布预编译 Linux 安装包。麒麟版本使用独立的 Tauri 1 兼容外壳，支持系统已有的 WebKitGTK 4.0；macOS 继续使用 Tauri 2，两者共享同一套 Rust 压缩解压核心。原生构建方法见下文“构建银河麒麟安装包”。
 
 ## 使用方法
 
@@ -72,6 +78,8 @@ macOS 可能要求逐个确认默认应用更改。取消系统确认不会被�
 
 由于 macOS 按最后一个扩展名识别类型，`.001` 关联会覆盖所有使用该后缀的文件。AZip 仅接受其中的 ZIP/7Z 第一卷，其他 `.001` 文件会提示无法识别。
 
+Linux 使用 `xdg-mime` 管理默认应用，不需要 root 权限。ZIP/7Z 的 `.001` 第一卷通过 `application/x-azip-split` 专用类型关联，只匹配 `*.zip.001` 和 `*.7z.001`，不会关联其他普通 `.001` 文件。双击另一压缩包时，已有 AZip 窗口会接收并打开它。
+
 ## 隐私与安全
 
 - 压缩、解压和浏览均在本机完成，不上传文件。
@@ -83,10 +91,14 @@ macOS 可能要求逐个确认默认应用更改。取消系统确认不会被�
 
 ### 环境要求
 
-- macOS 11 或更高版本
+通用要求：
+
 - Node.js 20 或更高版本
 - Rust 1.97.1 或更高版本
-- Xcode Command Line Tools
+
+macOS 还需要 macOS 11 或更高版本、Xcode Command Line Tools。
+
+银河麒麟 V10 SP1 x86_64 还需要 C/C++ 构建工具、pkg-config、WebKitGTK 4.0、GTK 3 和 librsvg 开发库。构建脚本会预检这些依赖，不会自动执行 `apt install`。
 
 ### 安装依赖
 
@@ -136,13 +148,39 @@ release/AZip-<版本>-arm64.dmg
 
 发布脚本会检查 Finder 扩展的沙盒授权、验证应用签名和 DMG，并在打包结束后删除暂存应用副本，避免历史版本重复出现在 macOS“打开方式”菜单中。
 
+### 构建银河麒麟安装包
+
+必须在银河麒麟 V10 x86_64 目标机上原生构建，不能用其他发行版的包冒充麒麟兼容包。先确认系统具有 WebKitGTK 4.0 开发库，然后执行：
+
+```bash
+npm ci
+npm run build:linux
+```
+
+脚本会运行核心测试、生成 Debian `amd64` 安装包，并检查包内文件、桌面入口、MIME 类型和动态库依赖。输出到：
+
+```text
+release/AZip-<版本>-kylin10-amd64.deb
+release/AZip-<版本>-kylin10-amd64.deb.sha256
+```
+
+构建成功后，可在存放安装包的目录中安装：
+
+```bash
+sudo apt install ./AZip-<版本>-kylin10-amd64.deb
+```
+
+安装后仍需在实际桌面环境验证首次启动、压缩解压、双击文件关联和文件管理器集成；完成这些验证前，不应将该包标记为“已在银河麒麟验证”。
+
 ## 项目结构
 
 ```text
 src/                    React 界面与前端逻辑
-src-tauri/              Tauri 配置及 Rust 压缩、解压、文件关联实现
+src-tauri/              macOS Tauri 2 外壳及共享 Rust 压缩、解压、文件关联实现
+src-tauri-linux/        银河麒麟 WebKitGTK 4.0 兼容外壳
 macos/FinderSync/       Finder 同步扩展
 macos/FileAssociations.m macOS 默认应用设置接口
+linux/                  Linux 桌面入口、MIME 类型及安装刷新脚本
 scripts/                构建、签名与发布脚本
 ```
 

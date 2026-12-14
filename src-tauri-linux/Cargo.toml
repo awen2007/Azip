@@ -1,0 +1,41 @@
+[package]
+name = "azip"
+version = "0.2.12"
+description = "AZip compatibility shell for Kylin Linux with WebKitGTK 4.0"
+edition = "2021"
+rust-version = "1.97.1"
+
+[lib]
+name = "azip_linux_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+cc = "1"
+
+[dependencies]
+tauri = { version = "1.8", features = ["app-all", "dialog-all", "window-all"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+zip = { version = "9.9", default-features = false, features = ["aes-crypto", "deflate64", "deflate", "bzip2", "zstd", "lzma", "xz", "ppmd"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "util", "compress", "bzip2", "ppmd", "deflate", "brotli", "lz4", "zstd"] }
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.5"
+xz2 = "0.1"
+zstd = "0.13"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7"
+unrar-rs = { version = "=0.16.11", default-features = false, features = ["crypto-rust"] }
+url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true

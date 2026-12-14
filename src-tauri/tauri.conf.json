@@ -48,8 +48,14 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "jar", "ipa", "apk", "cbz", "001"],
+        "ext": ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "jar", "ipa", "apk", "cbz"],
         "mimeType": "application/octet-stream",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["001"],
+        "name": "ZIP/7Z 分卷第一卷",
+        "mimeType": "application/x-azip-split",
         "role": "Viewer"
       }
     ]

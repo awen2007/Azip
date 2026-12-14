@@ -5,15 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc && vite build && bash scripts/build_finder_extension.sh",
+    "build:frontend": "tsc && vite build",
+    "build:frontend:linux": "AZIP_LINUX_LEGACY=1 npm run build:frontend",
+    "build": "npm run build:frontend && bash scripts/build_finder_extension.sh",
     "tauri": "tauri",
     "dev:app": "tauri dev",
     "build:app": "tauri build",
     "build:release": "bash scripts/build_release.sh",
+    "build:linux": "bash scripts/build_linux.sh",
     "test:core": "cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/api-v1": "npm:@tauri-apps/api@^1.6.0",
     "@tauri-apps/plugin-dialog": "^2.0.0",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
@@ -21,6 +25,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
+    "@tauri-apps/cli-v1": "npm:@tauri-apps/cli@^1.6.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-azip-split">
+    <comment>ZIP/7Z split archive, first volume</comment>
+    <comment xml:lang="zh-CN">ZIP/7Z 分卷压缩包第一卷</comment>
+    <sub-class-of type="application/octet-stream"/>
+    <glob pattern="*.zip.001"/>
+    <glob pattern="*.7z.001"/>
+  </mime-type>
+  <mime-type type="application/x-azip-ipa">
+    <comment>iOS application archive</comment>
+    <comment xml:lang="zh-CN">iOS 应用安装包</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.ipa"/>
+  </mime-type>
+</mime-info>
