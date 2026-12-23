@@ -184,20 +184,6 @@ linux/                  Linux 桌面入口、MIME 类型及安装刷新脚本
 scripts/                构建、签名与发布脚本
 ```
 
-## 常见问题
-
-### 为什么“打开方式”中出现多个 AZip？
-
-通常是多个 AZip DMG 同时挂载，或旧测试副本仍被 LaunchServices 登记。推出不再使用的 AZip 安装镜像，并保留“应用程序”中的正式版本即可。必要时可重新启动 Finder 刷新菜单缓存。
-
-### 为什么文件关联修改没有立即生效？
-
-macOS 可能弹出默认应用确认窗口。需要允许更改；如果取消，AZip 会保留原状态和历史记录，不会显示修改成功。
-
-### 是否支持 RAR？
-
-支持浏览和解压 RAR4、RAR5，包括需要密码的文件及加密文件列表。RAR 为只读格式，不提供创建 RAR 压缩包的功能；新建压缩包请使用 ZIP、7Z 或 TAR.GZ。
-
 ## 第三方许可
 
 RAR 解码使用 `unrar-rs`。其 Apache License 2.0 文本及 UnRAR 附加条款完整保存在 `src-tauri/licenses/unrar-rs.txt`，并随安装包附带于 `AZip.app/Contents/Resources/licenses/unrar-rs.txt`。
