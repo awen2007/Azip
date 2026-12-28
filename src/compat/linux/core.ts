@@ -31,7 +31,8 @@ export async function invoke<T>(command: string, args?: Record<string, unknown>)
   const channel = args?.onProgress;
   if (channel instanceof Channel) await channel.ready;
   try {
-    return await tauriInvoke<T>(command, args);
+    const payload = channel instanceof Channel ? { ...args, onProgress: channel.id } : args;
+    return await tauriInvoke<T>(command, payload);
   } finally {
     if (channel instanceof Channel) await channel.dispose();
   }

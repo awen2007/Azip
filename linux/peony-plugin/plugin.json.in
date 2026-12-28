@@ -1,0 +1,6 @@
+{
+    "Keys": ["azip-menu"],
+    "MetaData": {
+        "version": "@PEONY_PLUGIN_VERSION@"
+    }
+}

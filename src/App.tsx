@@ -59,6 +59,8 @@ interface FolderNode {
 
 type SortKey = "name" | "size" | "compressedSize" | "modified";
 
+const isLinuxDesktop = typeof navigator !== "undefined" && navigator.userAgent.includes("Linux");
+
 function EntryIcon({ entry, size = 18 }: { entry: Pick<Row, "name" | "isDir">; size?: number }) {
   if (entry.isDir) return <Folder size={size} className="folder-icon" fill="currentColor" />;
   const extension = entry.name.split(".").pop()?.toLowerCase();
@@ -274,7 +276,9 @@ export default function App() {
       setCompressSources(request.paths);
       return;
     }
-    if (request.paths[0]) void quickExtract(request.paths[0]);
+    void (async () => {
+      for (const path of request.paths) await quickExtract(path);
+    })();
   }, [quickExtract]);
 
   useEffect(() => {
@@ -501,7 +505,7 @@ export default function App() {
         <main className="welcome-view">
           <section className="welcome-main">
             <div className="welcome-copy">
-              <span className="release-badge"><Sparkles size={13} /> macOS 原生体验</span>
+              <span className="release-badge"><Sparkles size={13} /> {isLinuxDesktop ? "Linux 桌面版" : "macOS 原生体验"}</span>
               <h1>压缩与解压，<br /><span>就是这么简单。</span></h1>
               <p>无需完整解压即可浏览内容，也可以将文件<br />快速压缩为 ZIP、7Z 或 TAR.GZ。</p>
             </div>
@@ -509,7 +513,7 @@ export default function App() {
               <div className="drop-icon"><ArchiveRestore size={30} /></div>
               <strong>{loading ? "正在读取压缩包…" : "将压缩包拖到这里"}</strong>
               <span>或点击选择文件</span>
-              <kbd>⌘ O</kbd>
+              <kbd>{isLinuxDesktop ? "Ctrl O" : "⌘ O"}</kbd>
             </button>
             <div className="format-list">
               {["ZIP", "7Z", "RAR", "TAR", "GZ", "BZ2", "XZ", "ZST"].map((format) => <span key={format}>{format}</span>)}

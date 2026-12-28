@@ -46,30 +46,97 @@ pub struct FinderExtensionStatus {
 struct AppState {
     tasks: Mutex<HashMap<String, Arc<AtomicBool>>>,
     opened_archives: Mutex<Vec<String>>,
+    finder_requests: Mutex<Vec<FinderRequest>>,
     preview_directories: Mutex<Vec<PathBuf>>,
 }
 
+struct CliRequests {
+    opened: Vec<String>,
+    finder: Vec<FinderRequest>,
+}
+
+fn resolve_existing_argument(raw: &str) -> Option<PathBuf> {
+    let candidate = match url::Url::parse(raw) {
+        Ok(url) => {
+            if url.scheme() != "file" {
+                return None;
+            }
+            url.to_file_path().ok()?
+        }
+        Err(_) => PathBuf::from(raw),
+    };
+    let absolute = if candidate.is_absolute() {
+        candidate
+    } else {
+        std::env::current_dir().ok()?.join(candidate)
+    };
+    absolute.exists().then_some(absolute)
+}
+
+fn parse_cli_requests<I, S>(arguments: I) -> CliRequests
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    let mut opened = Vec::new();
+    let mut compress_paths = Vec::new();
+    let mut extract_paths = Vec::new();
+    let mut mode = "open";
+    for argument in arguments.into_iter().skip(1) {
+        let text = argument.into().to_string_lossy().into_owned();
+        match text.as_str() {
+            "--compress" => {
+                mode = "compress";
+                continue;
+            }
+            "--extract" => {
+                mode = "extract";
+                continue;
+            }
+            _ if text.starts_with('-') => continue,
+            _ => {}
+        }
+        let Some(path) = resolve_existing_argument(&text) else {
+            continue;
+        };
+        let path_string = path.to_string_lossy().into_owned();
+        match mode {
+            "compress" => compress_paths.push(path_string),
+            "extract" => extract_paths.push(path_string),
+            _ => {
+                if path.is_file() {
+                    opened.push(path_string);
+                }
+            }
+        }
+    }
+    let mut finder = Vec::new();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    for (index, (action, paths)) in [("compress", compress_paths), ("extract", extract_paths)]
+        .into_iter()
+        .enumerate()
+    {
+        if !paths.is_empty() {
+            finder.push(FinderRequest {
+                id: format!("linux-{action}-{stamp}-{index}"),
+                action: action.to_string(),
+                paths,
+            });
+        }
+    }
+    CliRequests { opened, finder }
+}
+
+#[cfg(test)]
 fn opened_paths_from_arguments<I, S>(arguments: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    arguments
-        .into_iter()
-        .skip(1)
-        .filter_map(|argument| {
-            let argument = argument.into();
-            if argument.to_string_lossy().starts_with('-') {
-                return None;
-            }
-            let path = PathBuf::from(argument);
-            if path.is_absolute() && path.is_file() {
-                Some(path.to_string_lossy().into_owned())
-            } else {
-                None
-            }
-        })
-        .collect()
+    parse_cli_requests(arguments).opened
 }
 
 fn queue_opened_archives(app: &tauri::AppHandle, paths: Vec<String>) {
@@ -277,8 +344,12 @@ fn take_opened_archives(state: tauri::State<'_, AppState>) -> Result<Vec<String>
 }
 
 #[tauri::command]
-fn take_finder_requests() -> Vec<FinderRequest> {
-    Vec::new()
+fn take_finder_requests(state: tauri::State<'_, AppState>) -> Result<Vec<FinderRequest>, String> {
+    let mut requests = state
+        .finder_requests
+        .lock()
+        .map_err(|_| "右键请求状态不可用".to_string())?;
+    Ok(std::mem::take(&mut *requests))
 }
 
 fn unsupported_finder_status() -> FinderExtensionStatus {
@@ -349,6 +420,22 @@ fn open_external_url(url: String) -> Result<(), String> {
         })
 }
 
+fn queue_finder_requests(app: &tauri::AppHandle, requests: Vec<FinderRequest>) {
+    if requests.is_empty() {
+        return;
+    }
+    if let Ok(mut pending) = app.state::<AppState>().finder_requests.lock() {
+        pending.extend(requests.clone());
+    }
+    let _ = app.emit_all("azip:finder-request", requests);
+}
+
+fn handle_cli_arguments(app: &tauri::AppHandle, arguments: &[String]) {
+    let parsed = parse_cli_requests(arguments.iter().cloned());
+    queue_opened_archives(app, parsed.opened);
+    queue_finder_requests(app, parsed.finder);
+}
+
 fn focus_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_window("main") {
         let _ = window.show();
@@ -377,17 +464,14 @@ pub fn run() {
                     let Ok(stream) = stream else { continue };
                     match serde_json::from_reader::<_, Vec<String>>(stream) {
                         Ok(arguments) => {
-                            queue_opened_archives(
-                                &app_handle,
-                                opened_paths_from_arguments(arguments),
-                            );
+                            handle_cli_arguments(&app_handle, &arguments);
                             focus_main_window(&app_handle);
                         }
-                        Err(error) => eprintln!("无法读取双击打开请求：{error}"),
+                        Err(error) => eprintln!("无法读取外部请求：{error}"),
                     }
                 }
             });
-            queue_opened_archives(&app.handle(), opened_paths_from_arguments(arguments));
+            handle_cli_arguments(&app.handle(), &arguments);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -443,6 +527,48 @@ mod tests {
             archive.to_string_lossy().into_owned(),
         ]);
         assert_eq!(paths, vec![archive.to_string_lossy()]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn separates_compress_extract_and_open_arguments() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("azip-cli-test-{unique}"));
+        std::fs::create_dir_all(&directory).unwrap();
+        let folder = directory.join("待压缩目录");
+        std::fs::create_dir_all(&folder).unwrap();
+        let archive = directory.join("测试.zip");
+        std::fs::write(&archive, "zip").unwrap();
+
+        let compress = parse_cli_requests(vec![
+            "azip".to_string(),
+            "--compress".to_string(),
+            folder.to_string_lossy().into_owned(),
+            archive.to_string_lossy().into_owned(),
+        ]);
+        assert!(compress.opened.is_empty());
+        assert_eq!(compress.finder.len(), 1);
+        assert_eq!(compress.finder[0].action, "compress");
+        assert_eq!(compress.finder[0].paths.len(), 2);
+
+        let extract = parse_cli_requests(vec![
+            "azip".to_string(),
+            "--extract".to_string(),
+            archive.to_string_lossy().into_owned(),
+        ]);
+        assert!(extract.opened.is_empty());
+        assert_eq!(extract.finder.len(), 1);
+        assert_eq!(extract.finder[0].action, "extract");
+
+        let plain = parse_cli_requests(vec![
+            "azip".to_string(),
+            archive.to_string_lossy().into_owned(),
+        ]);
+        assert_eq!(plain.opened, vec![archive.to_string_lossy()]);
+        assert!(plain.finder.is_empty());
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
