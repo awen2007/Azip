@@ -1,0 +1,12 @@
+.git
+node_modules
+dist
+artifacts
+release
+working files
+reference
+src-tauri/target
+src-tauri-linux/target
+macos/AZipFinderSync.appex
+*.log
+.DS_Store

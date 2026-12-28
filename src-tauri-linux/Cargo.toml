@@ -13,6 +13,10 @@ crate-type = ["rlib"]
 tauri-build = { version = "1.5", features = [] }
 cc = "1"
 
+[features]
+default = []
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 tauri = { version = "1.8", features = ["app-all", "dialog-all", "window-all"] }
 serde = { version = "1", features = ["derive"] }

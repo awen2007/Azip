@@ -13,6 +13,7 @@
     "build:app": "tauri build",
     "build:release": "bash scripts/build_release.sh",
     "build:linux": "bash scripts/build_linux.sh",
+    "build:linux:container": "bash scripts/build_linux_container.sh",
     "test:core": "cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {

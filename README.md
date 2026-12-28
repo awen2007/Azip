@@ -150,12 +150,20 @@ release/AZip-<版本>-arm64.dmg
 
 ### 构建银河麒麟安装包
 
-必须在银河麒麟 V10 x86_64 目标机上原生构建，不能用其他发行版的包冒充麒麟兼容包。先确认系统具有 WebKitGTK 4.0 开发库，然后执行：
+可优先在银河麒麟 V10 x86_64 目标机上原生构建。先确认系统具有 WebKitGTK 4.0 开发库，然后执行：
 
 ```bash
 npm ci
 npm run build:linux
 ```
+
+也可以在已启动 Docker 的 macOS 或 Linux 开发机上，通过 Ubuntu 20.04 x86_64 容器进行兼容构建。该环境固定使用 glibc 2.31 和 WebKitGTK 4.0，与目标麒麟基线一致；在 ARM64 Mac 上会通过 Docker 的平台模拟完成编译：
+
+```bash
+npm run build:linux:container
+```
+
+容器构建同样会运行全部核心测试和安装包检查，不修改宿主机 Node.js、Rust 或依赖目录。无论采用哪种方式，都不能把未做实机验证的包标记为“已在银河麒麟验证”。
 
 脚本会运行核心测试、生成 Debian `amd64` 安装包，并检查包内文件、桌面入口、MIME 类型和动态库依赖。输出到：
 
