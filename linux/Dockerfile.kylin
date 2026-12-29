@@ -1,7 +1,7 @@
 # 在 ARM64 Mac 上通过 --platform=linux/amd64 构建。
 # Ubuntu 20.04 与目标麒麟基线一致：glibc 2.31、WebKitGTK 4.0。
 ARG BASE_IMAGE=ubuntu:20.04
-FROM --platform=linux/amd64 ${BASE_IMAGE} AS build
+FROM --platform=linux/amd64 ${BASE_IMAGE} AS prebuild
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG NODE_VERSION=20.19.5
@@ -49,6 +49,8 @@ WORKDIR /work
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+
+FROM prebuild AS build
 
 ENV AZIP_LINUX_COMPAT_BUILD=1
 ENV CARGO_BUILD_JOBS=2

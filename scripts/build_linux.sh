@@ -103,11 +103,13 @@ rm -rf "$PEONY_BUILD_DIR"
 PEONY_PLUGIN_VERSION="${PEONY_PLUGIN_VERSION:-3.2.2}" bash "$ROOT/scripts/build_peony_plugin.sh" "$PEONY_BUILD_DIR"
 PLUGIN_SO="$PEONY_BUILD_DIR/libpeony-menu-plugin-azip.so"
 [[ -f "$PLUGIN_SO" ]] || fail "Peony 右键菜单插件编译失败。"
-PLUGIN_LDD="$(ldd "$PLUGIN_SO" 2>&1)" || fail "无法检查右键插件动态依赖：$PLUGIN_LDD"
-if grep -Fq 'not found' <<<"$PLUGIN_LDD"; then
-    printf '%s\n' "$PLUGIN_LDD" >&2
-    fail "Peony 右键菜单插件存在缺失的动态库。"
-fi
+# 构建服务器可能是老内核（如 3.10），ldd 在容器内加载 Qt5Core 会误报 not found；
+# 这里校验 ELF 头与所需 Qt 依赖声明，实际库依赖由 deb 的 Depends 交给 apt 保证。
+readelf -h "$PLUGIN_SO" >/dev/null 2>&1 || fail "右键插件不是有效的 ELF 文件。"
+PLUGIN_NEEDED="$(readelf -d "$PLUGIN_SO" | grep 'Shared library:' || true)"
+for required_lib in libQt5Widgets.so.5 libQt5Gui.so.5 libQt5Core.so.5; do
+    grep -Fq "$required_lib" <<<"$PLUGIN_NEEDED" || fail "右键插件未声明依赖 $required_lib。"
+done
 PEONY_EXT_DIR="$CHECK_DIR/usr/lib/x86_64-linux-gnu/peony-extensions"
 mkdir -p "$PEONY_EXT_DIR"
 cp "$PLUGIN_SO" "$PEONY_EXT_DIR/libpeony-menu-plugin-azip.so"
