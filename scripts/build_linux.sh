@@ -28,7 +28,7 @@ else
     BUILD_KIND="银河麒麟原生"
 fi
 
-for command in node npm cargo rustc pkg-config dpkg dpkg-deb ldd; do
+for command in node npm cargo rustc pkg-config dpkg dpkg-deb ldd qmake; do
     command -v "$command" >/dev/null 2>&1 || fail "缺少命令 $command，请先安装对应构建工具。"
 done
 
@@ -97,8 +97,34 @@ if [[ -n "$ICON_FILE" ]]; then
     sed -i -E "s|^Icon=.*|Icon=${ICON_NAME}|" "$DESKTOP_FILE"
 fi
 
+# 编译麒麟 Peony 右键菜单插件并放入扩展目录（对应 MetaData.version 为 3.2.2 的 Peony）。
+PEONY_BUILD_DIR="$ROOT/artifacts/peony-plugin-$VERSION"
+rm -rf "$PEONY_BUILD_DIR"
+PEONY_PLUGIN_VERSION="${PEONY_PLUGIN_VERSION:-3.2.2}" bash "$ROOT/scripts/build_peony_plugin.sh" "$PEONY_BUILD_DIR"
+PLUGIN_SO="$PEONY_BUILD_DIR/libpeony-menu-plugin-azip.so"
+[[ -f "$PLUGIN_SO" ]] || fail "Peony 右键菜单插件编译失败。"
+PLUGIN_LDD="$(ldd "$PLUGIN_SO" 2>&1)" || fail "无法检查右键插件动态依赖：$PLUGIN_LDD"
+if grep -Fq 'not found' <<<"$PLUGIN_LDD"; then
+    printf '%s\n' "$PLUGIN_LDD" >&2
+    fail "Peony 右键菜单插件存在缺失的动态库。"
+fi
+PEONY_EXT_DIR="$CHECK_DIR/usr/lib/x86_64-linux-gnu/peony-extensions"
+mkdir -p "$PEONY_EXT_DIR"
+cp "$PLUGIN_SO" "$PEONY_EXT_DIR/libpeony-menu-plugin-azip.so"
+chmod 644 "$PEONY_EXT_DIR/libpeony-menu-plugin-azip.so"
+
 # Tauri 1 不支持配置 maintainer scripts，在原生解包目录中注入后重新打包。
 cp "$ROOT/linux/postinstall.sh" "$CHECK_DIR/DEBIAN/postinst"
+
+CONTROL_FILE="$CHECK_DIR/DEBIAN/control"
+if grep -Eq '^Maintainer:[[:space:]]*$' "$CONTROL_FILE"; then
+    sed -i 's/^Maintainer:.*/Maintainer: AZip Maintainers <maintainers@azip.local>/' "$CONTROL_FILE"
+elif ! grep -q '^Maintainer:' "$CONTROL_FILE"; then
+    sed -i '/^Package:/a Maintainer: AZip Maintainers <maintainers@azip.local>' "$CONTROL_FILE"
+fi
+if ! grep -q 'libqt5widgets5' "$CONTROL_FILE"; then
+    sed -i 's/^Depends:/Depends: libqt5widgets5, libqt5gui5,/' "$CONTROL_FILE"
+fi
 cp "$ROOT/linux/postremove.sh" "$CHECK_DIR/DEBIAN/postrm"
 chmod 755 "$CHECK_DIR/DEBIAN/postinst" "$CHECK_DIR/DEBIAN/postrm"
 
@@ -107,6 +133,8 @@ chmod 755 "$CHECK_DIR/DEBIAN/postinst" "$CHECK_DIR/DEBIAN/postrm"
 [[ -f "$CHECK_DIR/usr/share/mime/packages/AZip.xml" ]] || fail "安装包缺少分卷 MIME 类型。"
 [[ -f "$CHECK_DIR/DEBIAN/postinst" ]] || fail "安装包缺少安装后刷新脚本。"
 [[ -f "$CHECK_DIR/DEBIAN/postrm" ]] || fail "安装包缺少卸载后刷新脚本。"
+[[ -f "$CHECK_DIR/usr/lib/x86_64-linux-gnu/peony-extensions/libpeony-menu-plugin-azip.so" ]] \
+    || fail "安装包缺少 Peony 右键菜单插件。"
 grep -Eq '^Exec=.*%F[[:space:]]*$' "$DESKTOP_FILE" \
     || fail "桌面入口未声明文件参数 %F。"
 grep -Fq 'application/x-azip-split' "$CHECK_DIR/usr/share/applications/AZip.desktop" \

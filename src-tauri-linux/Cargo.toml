@@ -1,6 +1,6 @@
 [package]
 name = "azip"
-version = "0.2.12"
+version = "0.2.13"
 description = "AZip compatibility shell for Kylin Linux with WebKitGTK 4.0"
 edition = "2021"
 rust-version = "1.97.1"
